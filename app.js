@@ -40,6 +40,9 @@ const lobbyBest = document.querySelector("#lobby-best");
 const lobbyGlobal = document.querySelector("#lobby-global");
 const scoreElement = document.querySelector("#score");
 const timerElement = document.querySelector("#timer");
+const scoreLabel = document.querySelector("#score-label");
+let comboTimeout;
+let clockTimeout;
 const timerBar = document.querySelector("#timer-bar");
 const bestElement = document.querySelector("#best");
 const bestLabel = document.querySelector("#best-label");
@@ -204,7 +207,10 @@ function renderBoard() {
     boardElement.append(selectionBox);
   }
   for (const apple of game.board) {
-    const { cell, value } = boardCells[apple.id];
+    const tile = boardCells[apple.id];
+    if (tile.apple === apple) continue;
+    tile.apple = apple;
+    const { cell, value } = tile;
     cell.classList.toggle("cleared", !apple.active);
     cell.dataset.active = String(apple.active);
     cell.dataset.value = apple.value;
@@ -267,6 +273,9 @@ function renderSelection() {
 
 function setStatus(nextStatus) {
   status = nextStatus;
+  clearTimeout(clockTimeout);
+  if (status === "playing") clockTimeout = setTimeout(tickRound, Math.min(250, remainingMs));
+  else resetScoreLabel();
   lobby.hidden = status !== "intro";
   dailyPanel.hidden = status !== "daily-menu";
   practiceRecordsPanel.hidden = status !== "practice-records";
@@ -310,9 +319,12 @@ function setStatus(nextStatus) {
 function renderTimer() {
   const durationMs = dailyAttempt?.durationMs || ROUND_MS;
   const percentage = Math.min(100, remainingMs / durationMs * 100);
-  timerBar.style.width = `${percentage}%`;
+  timerBar.style.transform = `translateX(${percentage - 100}%)`;
+  const seconds = Math.ceil(remainingMs / 1000);
+  if (timerElement.dataset.seconds === String(seconds)) return;
+  timerElement.dataset.seconds = seconds;
   timerElement.setAttribute("aria-valuenow", String(Math.round(percentage)));
-  timerElement.setAttribute("aria-valuetext", `剩余 ${Math.ceil(remainingMs / 1000)} 秒`);
+  timerElement.setAttribute("aria-valuetext", `剩余 ${seconds} 秒`);
 }
 
 function beginRound() {
@@ -380,7 +392,7 @@ function applySelection(selection) {
   practiceRun?.moves.push([Math.min(...rows), Math.max(...columns) + 1, Math.max(...rows) + 1, Math.min(...columns)]);
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
-  celebrateClear(selection, result.cleared);
+  celebrateClear();
   if (score === TOTAL_APPLES) {
     remainingMs = Math.max(0, deadline - Date.now());
     renderTimer();
@@ -388,21 +400,26 @@ function applySelection(selection) {
   }
 }
 
-function celebrateClear(selection, count) {
+function resetScoreLabel() {
+  clearTimeout(comboTimeout);
+  scoreLabel.textContent = "当前得分";
+  scoreLabel.style.removeProperty("color");
+}
+
+function celebrateClear() {
   const now = performance.now();
   combo = nextCombo(combo, lastClearAt === null ? Infinity : now - lastClearAt);
   lastClearAt = now;
   maxCombo = Math.max(maxCombo, combo);
   playClearSound();
-  const burst = document.createElement("span");
-  burst.className = "clear-burst";
-  burst.setAttribute("aria-hidden", "true");
-  burst.textContent = combo > 1 ? `${combo} 连击 +${count}` : `+${count}`;
-  burst.style.setProperty("--glow", Math.min(combo - 1, 6));
-  burst.style.left = `clamp(22%, ${(selection.left + selection.right) / 2 / BOARD_COLUMNS * 100}%, 78%)`;
-  burst.style.top = `${(selection.top + selection.bottom) / 2 / BOARD_ROWS * 100}%`;
-  boardElement.append(burst);
-  setTimeout(() => burst.remove(), 650);
+  if (combo === 1) {
+    resetScoreLabel();
+    return;
+  }
+  clearTimeout(comboTimeout);
+  scoreLabel.textContent = `${combo} 连击`;
+  scoreLabel.style.color = combo >= 6 ? "#b23b04" : combo >= 4 ? "#ba5600" : "#936012";
+  comboTimeout = setTimeout(resetScoreLabel, 3000);
 }
 
 function showHint() {
@@ -833,7 +850,7 @@ function submitDailyMove(selection, result) {
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
   if (!dailySave) dailySave = saveDailyMoves(pendingDailyMoves);
-  celebrateClear(selection, result.cleared);
+  celebrateClear();
 }
 
 async function saveDailyMoves(queue) {
@@ -926,7 +943,11 @@ window.addEventListener("blur", () => cancelDrag());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) cancelDrag();
   syncMusic();
-  if (!document.hidden) updateDailyCountdown();
+  if (!document.hidden) {
+    updateDailyCountdown();
+    clearTimeout(clockTimeout);
+    tickRound();
+  }
 });
 boardElement.addEventListener("keydown", (event) => {
   if (status !== "playing" || drag || Date.now() >= deadline) return;
@@ -1189,23 +1210,23 @@ document.addEventListener("click", () => {
   syncMusic();
 }, { once: true });
 
-setInterval(() => {
-  if (status === "playing") {
-    remainingMs = Math.max(0, deadline - Date.now());
-    renderTimer();
-    if (remainingMs <= 0) {
-      if (mode === "daily") {
-        if (!dailySave) {
-          rankBoard = "today";
-          openDaily({ roundId: dailyAttempt?.roundId });
-        }
-      } else {
-        setStatus("timeup");
-        setFeedback(`时间到，本局消除 ${score} 个数字。`);
-      }
-    }
+function tickRound() {
+  if (status !== "playing") return;
+  remainingMs = Math.max(0, deadline - Date.now());
+  if (!document.hidden) renderTimer();
+  if (remainingMs > 0 || (mode === "daily" && dailySave)) {
+    const delay = document.hidden ? 1000 : 250;
+    clockTimeout = setTimeout(tickRound, remainingMs > 0 ? Math.min(delay, remainingMs) : delay);
+    return;
   }
-}, 100);
+  if (mode === "daily") {
+    rankBoard = "today";
+    openDaily({ roundId: dailyAttempt?.roundId });
+  } else {
+    setStatus("timeup");
+    setFeedback(`时间到，本局消除 ${score} 个数字。`);
+  }
+}
 
 setInterval(updateDailyCountdown, 1000);
 updatePracticeBest();
