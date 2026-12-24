@@ -121,6 +121,10 @@ function findPlacementCandidates(active, rows, columns) {
                     if (seen.has(key))
                         continue;
                     seen.add(key);
+                    // A drag must start on a numbered corner of the selection.
+                    if (!active[minRow * columns + minColumn] && !active[minRow * columns + maxColumn] &&
+                        !active[maxRow * columns + minColumn] && !active[maxRow * columns + maxColumn])
+                        continue;
                     const area = (maxRow - minRow + 1) * (maxColumn - minColumn + 1);
                     const candidate = {
                         selection: {
@@ -248,8 +252,10 @@ function findAvailableMove(board) {
             for (let bottom = top; bottom < rows; bottom++) {
                 for (let right = left; right < columns; right++) {
                     const selection = { top, right: right + 1, bottom: bottom + 1, left };
-                    const { count, sum } = inspectSelection(board, selection);
-                    if (count > 0 && sum === TARGET_SUM)
+                    const { apples, sum } = inspectSelection(board, selection);
+                    if (sum === TARGET_SUM && apples.some(apple =>
+                        (apple.row === top || apple.row === bottom) &&
+                        (apple.column === left || apple.column === right)))
                         return selection;
                     if (sum > TARGET_SUM)
                         break;

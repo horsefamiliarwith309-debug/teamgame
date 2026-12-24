@@ -15,6 +15,13 @@ const TOTAL_APPLES = BOARD_COLUMNS * BOARD_ROWS;
 const ROUND_MS = ROUND_SECONDS * 1000;
 const MIN_PASSWORD_LENGTH = 8;
 const boardElement = document.querySelector("#board");
+const selectionBox = document.createElement("div");
+selectionBox.className = "selection";
+selectionBox.hidden = true;
+selectionBox.setAttribute("aria-hidden", "true");
+const boardCells = [];
+let highlightedCells = new Set();
+let selectionFrame = 0;
 const overlay = document.querySelector("#overlay");
 const overlayTitle = document.querySelector("#overlay-title");
 const overlayCopy = document.querySelector("#overlay-copy");
@@ -60,7 +67,8 @@ let status = "intro";
 let mode = "practice";
 let dailyData = null;
 let dailyAttempt = null;
-let pendingDailyMove = null;
+let pendingDailyMoves = [];
+let dailySave = null;
 let panelRequest = 0;
 let registering = false;
 let score = 0;
@@ -95,20 +103,26 @@ function tone(kind) {
 }
 
 function renderBoard() {
-  boardElement.replaceChildren();
-  for (const apple of game.board) {
-    const cell = document.createElement("span");
-    cell.className = `cell${apple.active ? "" : " cleared"}`;
-    cell.dataset.row = apple.row;
-    cell.dataset.column = apple.column;
-    cell.dataset.value = apple.value;
-    cell.dataset.active = String(apple.active);
-    if (apple.active) {
+  if (!boardCells.length) {
+    for (const apple of game.board) {
+      const cell = document.createElement("span");
+      cell.className = "cell";
+      cell.dataset.row = apple.row;
+      cell.dataset.column = apple.column;
       const value = document.createElement("b");
-      value.textContent = String(apple.value);
       cell.append(value);
+      boardCells.push({ cell, value });
+      boardElement.append(cell);
     }
-    boardElement.append(cell);
+    boardElement.append(selectionBox);
+  }
+  for (const apple of game.board) {
+    const { cell, value } = boardCells[apple.id];
+    cell.classList.toggle("cleared", !apple.active);
+    cell.dataset.active = String(apple.active);
+    cell.dataset.value = apple.value;
+    const label = apple.active ? String(apple.value) : "";
+    if (value.textContent !== label) value.textContent = label;
   }
   renderSelection();
   scoreElement.innerHTML = `${score}<small>/${TOTAL_APPLES}</small>`;
@@ -117,47 +131,51 @@ function renderBoard() {
 
 function activeSelection() {
   if (drag) {
-    const selection = normalizeSelection(drag.start, drag.end);
-    // On touchscreens, a drag includes the cells at both finger endpoints.
-    if (drag.snapToCells) {
-      return {
-        top: Math.min(BOARD_ROWS - 1, Math.floor(selection.top)),
-        right: Math.min(BOARD_COLUMNS, Math.floor(selection.right) + 1),
-        bottom: Math.min(BOARD_ROWS, Math.floor(selection.bottom) + 1),
-        left: Math.min(BOARD_COLUMNS - 1, Math.floor(selection.left))
-      };
-    }
-    return selection;
+    if (!drag.snapToCells) return normalizeSelection(drag.start, drag.end);
+    return cellSelection(drag.start, drag.end);
   }
   if (keyboardRange) {
-    return {
-      top: Math.min(keyboardRange.anchor.y, keyboardRange.focus.y),
-      right: Math.max(keyboardRange.anchor.x, keyboardRange.focus.x) + 1,
-      bottom: Math.max(keyboardRange.anchor.y, keyboardRange.focus.y) + 1,
-      left: Math.min(keyboardRange.anchor.x, keyboardRange.focus.x)
-    };
+    return cellSelection(keyboardRange.anchor, keyboardRange.focus);
   }
   return hint;
 }
 
+function cellSelection(start, end) {
+  return {
+    top: Math.min(start.y, end.y),
+    right: Math.max(start.x, end.x) + 1,
+    bottom: Math.max(start.y, end.y) + 1,
+    left: Math.min(start.x, end.x)
+  };
+}
+
 function renderSelection() {
-  const previous = boardElement.querySelector(".selection");
-  if (previous) previous.remove();
+  if (selectionFrame) cancelAnimationFrame(selectionFrame);
+  selectionFrame = 0;
   const selection = activeSelection();
-  const selected = new Set();
-  let inspected = { apples: [], sum: 0, count: 0 };
-  if (selection) {
-    inspected = inspectSelection(game.board, selection);
-    inspected.apples.forEach((apple) => selected.add(apple.id));
-    const box = document.createElement("div");
-    box.className = `selection${inspected.sum === 10 ? " valid" : ""}${hint ? " hint" : ""}`;
-    box.style.left = `${selection.left / BOARD_COLUMNS * 100}%`;
-    box.style.top = `${selection.top / BOARD_ROWS * 100}%`;
-    box.style.width = `${(selection.right - selection.left) / BOARD_COLUMNS * 100}%`;
-    box.style.height = `${(selection.bottom - selection.top) / BOARD_ROWS * 100}%`;
-    boardElement.append(box);
+  const inspected = selection ? inspectSelection(game.board, selection) : { apples: [], sum: 0, count: 0 };
+  const selected = new Set(inspected.apples.map(apple => apple.id));
+  for (const id of highlightedCells) {
+    if (!selected.has(id)) boardCells[id].cell.classList.remove("selected");
   }
-  boardElement.querySelectorAll(".cell").forEach((cell, id) => cell.classList.toggle("selected", selected.has(id)));
+  for (const id of selected) {
+    if (!highlightedCells.has(id)) boardCells[id].cell.classList.add("selected");
+  }
+  highlightedCells = selected;
+
+  selectionBox.hidden = !selected.size;
+  if (selected.size) {
+    const columns = inspected.apples.map(apple => apple.column);
+    const rows = inspected.apples.map(apple => apple.row);
+    const left = Math.min(...columns);
+    const top = Math.min(...rows);
+    selectionBox.classList.toggle("valid", inspected.sum === 10);
+    selectionBox.classList.toggle("hint", Boolean(hint));
+    selectionBox.style.left = `${left / BOARD_COLUMNS * 100}%`;
+    selectionBox.style.top = `${top / BOARD_ROWS * 100}%`;
+    selectionBox.style.width = `${(Math.max(...columns) - left + 1) / BOARD_COLUMNS * 100}%`;
+    selectionBox.style.height = `${(Math.max(...rows) - top + 1) / BOARD_ROWS * 100}%`;
+  }
   return inspected;
 }
 
@@ -224,22 +242,28 @@ function beginRound() {
   setStatus("playing");
 }
 
-function pointFromEvent(event) {
-  const rect = boardElement.getBoundingClientRect();
-  if (!rect.width || !rect.height) return null;
+function pointFromEvent(event, rect) {
   return {
     x: Math.max(0, Math.min(BOARD_COLUMNS, (event.clientX - rect.left) / rect.width * BOARD_COLUMNS)),
     y: Math.max(0, Math.min(BOARD_ROWS, (event.clientY - rect.top) / rect.height * BOARD_ROWS))
   };
 }
 
+function gridCell(point) {
+  return { x: Math.min(BOARD_COLUMNS - 1, Math.floor(point.x)), y: Math.min(BOARD_ROWS - 1, Math.floor(point.y)) };
+}
+
 function applySelection(selection) {
   if (status !== "playing") return;
   const inspected = inspectSelection(game.board, selection);
-  const result = clearSelection(game.board, selection);
   drag = null;
   keyboardRange = null;
   hint = null;
+  if (Date.now() >= deadline || inspected.count < 2) {
+    renderSelection();
+    return;
+  }
+  const result = clearSelection(game.board, selection);
   if (!result.cleared) {
     setFeedback(`当前合计 ${inspected.sum}，凑成 10 即可消除。`);
     tone("miss");
@@ -351,7 +375,8 @@ async function openDaily() {
   settings.open = false;
   mode = "daily";
   dailyAttempt = null;
-  pendingDailyMove = null;
+  pendingDailyMoves = [];
+  dailySave = null;
   setStatus("daily-menu");
   history.replaceState(null, "", "?daily=1");
   const requestId = ++panelRequest;
@@ -398,45 +423,54 @@ function playDaily(attempt) {
   setStatus("playing");
 }
 
-async function submitDailyMove(selection, result) {
-  if (pendingDailyMove || !dailyAttempt) return;
-  const attempt = dailyAttempt;
-  pendingDailyMove = attempt;
+function submitDailyMove(selection, result) {
+  pendingDailyMoves.push(selection);
   game = { board: result.board };
   score += result.cleared;
+  setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
+  if (!dailySave) dailySave = saveDailyMoves(pendingDailyMoves);
+  tone("clear");
+}
+
+async function saveDailyMoves(queue) {
   try {
-    const { attempt: updated, accepted } = await apiRequest("/api/daily/move", {
-      day: attempt.day, revision: attempt.revision, selection
-    });
-    if (dailyAttempt !== attempt) return;
-    if (accepted) tone("clear");
-    if (updated.status === "finished") openDaily();
-    else restoreDaily(updated);
-  } catch {
-    if (dailyAttempt !== attempt) return;
-    try {
-      const state = await apiRequest("/api/daily");
-      if (dailyAttempt !== attempt) return;
-      if (state.attempt?.day === attempt.day && state.attempt.status === "playing") restoreDaily(state.attempt);
-      else openDaily();
-    } catch {
-      if (dailyAttempt !== attempt) return;
-      const remaining = Math.max(0, deadline - Date.now());
-      if (remaining) restoreDaily({ ...attempt, remainingMs: remaining });
-      else openDaily();
+    while (queue.length) {
+      const { day, revision } = dailyAttempt;
+      const { attempt, accepted } = await apiRequest("/api/daily/move", {
+        day, revision, selection: queue[0]
+      });
+      if (queue !== pendingDailyMoves) return;
+      if (attempt.status === "finished") {
+        openDaily();
+        return;
+      }
+      if (!accepted) {
+        queue.length = 0;
+        drag = null;
+        keyboardRange = null;
+        restoreDaily(attempt);
+        return;
+      }
+      dailyAttempt = attempt;
+      queue.shift();
     }
+  } catch {
+    if (queue === pendingDailyMoves) openDaily();
   } finally {
-    if (pendingDailyMove === attempt) pendingDailyMove = null;
+    if (queue === pendingDailyMoves) dailySave = null;
   }
 }
 
-function goHome() {
+async function goHome() {
+  settings.open = false;
+  if (dailySave) {
+    setStatus("leaving");
+    await dailySave;
+  }
   panelRequest++;
   dailyAttempt = null;
-  pendingDailyMove = null;
   mode = "practice";
-  settings.open = false;
   history.replaceState(null, "", location.pathname);
   game = createSolvableBoard();
   score = 0;
@@ -447,36 +481,49 @@ function goHome() {
 }
 
 boardElement.addEventListener("pointerdown", (event) => {
-  if (status !== "playing" || pendingDailyMove || drag || !event.isPrimary || event.button !== 0) return;
+  if (status !== "playing" || drag || !event.isPrimary || event.button !== 0 || Date.now() >= deadline) return;
+  const rect = boardElement.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const point = pointFromEvent(event, rect);
+  const cell = gridCell(point);
+  if (!game.board[cell.y * BOARD_COLUMNS + cell.x].active) return;
   settings.open = false;
-  const point = pointFromEvent(event);
-  if (!point) return;
   boardElement.setPointerCapture(event.pointerId);
   hint = null;
   keyboardRange = null;
-  drag = { pointerId: event.pointerId, start: point, end: point, snapToCells: event.pointerType === "touch" };
+  const snapToCells = event.pointerType !== "mouse";
+  const start = snapToCells ? cell : point;
+  drag = { pointerId: event.pointerId, start, end: start, snapToCells, rect };
   renderSelection();
 });
 boardElement.addEventListener("pointermove", (event) => {
   if (!drag || drag.pointerId !== event.pointerId) return;
-  const point = pointFromEvent(event);
-  if (point) { drag.end = point; renderSelection(); }
+  const point = pointFromEvent(event, drag.rect);
+  const end = drag.snapToCells ? gridCell(point) : point;
+  if (end.x === drag.end.x && end.y === drag.end.y) return;
+  drag.end = end;
+  if (!selectionFrame) selectionFrame = requestAnimationFrame(renderSelection);
 });
 boardElement.addEventListener("pointerup", (event) => {
   if (status !== "playing" || !drag || drag.pointerId !== event.pointerId) return;
-  const point = pointFromEvent(event);
-  if (point) drag.end = point;
+  const point = pointFromEvent(event, drag.rect);
+  drag.end = drag.snapToCells ? gridCell(point) : point;
   applySelection(activeSelection());
 });
 function cancelDrag(event) {
-  if (!drag || drag.pointerId !== event.pointerId) return;
+  if (!drag || (event && drag.pointerId !== event.pointerId)) return;
   drag = null;
   renderSelection();
 }
 boardElement.addEventListener("pointercancel", cancelDrag);
 boardElement.addEventListener("lostpointercapture", cancelDrag);
+window.addEventListener("resize", () => cancelDrag());
+window.addEventListener("blur", () => cancelDrag());
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelDrag();
+});
 boardElement.addEventListener("keydown", (event) => {
-  if (status !== "playing" || pendingDailyMove) return;
+  if (status !== "playing" || drag || Date.now() >= deadline) return;
   const directions = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
   const direction = directions[event.key];
   if (direction) {
@@ -570,7 +617,7 @@ setInterval(() => {
     renderTimer();
     if (remainingMs <= 0) {
       if (mode === "daily") {
-        if (!pendingDailyMove) openDaily();
+        if (!dailySave) openDaily();
       } else {
         saveBest();
         setStatus("timeup");
