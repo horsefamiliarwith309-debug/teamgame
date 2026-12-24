@@ -30,7 +30,7 @@ a { color: inherit; }
   --rows: 16;
   --board-ratio: .625;
   width: min(100%, 448px);
-  width: min(100%, 448px, max(220px, calc((100svh - 103px - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))) * var(--board-ratio) + 16px)));
+  width: min(100%, 448px, max(220px, calc((100svh - 109px - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))) * var(--board-ratio) + 16px)));
   container-type: inline-size;
 }
 .game-header {

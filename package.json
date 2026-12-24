@@ -1,6 +1,7 @@
 {
   "name": "cougeshi-teamgame",
   "private": true,
+  "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node tests/engine.test.mjs && node --test tests/daily.test.mjs"
