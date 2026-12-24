@@ -2,17 +2,22 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { beijingDay, dailyApi, decodeBoard } from '../server/daily.mjs';
+import { beijingDay, dailyApi, dailyWindow, decodeBoard } from '../server/daily.mjs';
 import { accountApi } from '../server/account.mjs';
+import { practiceApi } from '../server/practice.mjs';
 
 const origin = 'https://game.example';
 const sql = await readFile(new URL('../drizzle/0000_daily_challenges.sql', import.meta.url), 'utf8');
+const practiceSql = await readFile(new URL('../drizzle/0001_practice_records.sql', import.meta.url), 'utf8');
+const resetSql = await readFile(new URL('../drizzle/0002_archive_reset_round.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
 function database() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(sql);
+  sqlite.exec(practiceSql);
+  sqlite.exec(resetSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -43,6 +48,11 @@ function request(path, session, body) {
 test('Beijing calendar day changes at local midnight', () => {
   assert.equal(beijingDay(Date.parse('2026-12-24T15:59:59.999Z')), '2026-12-24');
   assert.equal(beijingDay(Date.parse('2026-12-24T16:00:00.000Z')), '2026-12-25');
+  assert.deepEqual(dailyWindow(dailyTime), {
+    day: '2026-12-24', roundId: '2026-12-24T00',
+    nextAt: Date.parse('2026-12-24T12:00:00+08:00')
+  });
+  assert.equal(dailyWindow(Date.parse('2026-12-24T12:00:00+08:00')).roundId, '2026-12-24T12');
 });
 
 test('daily attempts share one board, survive reload and prevent duplicate results', async t => {
@@ -55,7 +65,7 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(login.status, 200);
   const sameAlice = login.headers.get('set-cookie').split(';')[0];
   const bob = await account(env, '玩家二');
-  const start = { day: '2026-12-24' };
+  const start = { roundId: '2026-12-24T00' };
   const api = (path, session, body) => dailyApi(request(`/api/daily${path}`, session, body), env);
   assert.equal((await api('/start', null, start)).status, 401);
   const guest = await (await api('', null)).json();
@@ -73,7 +83,7 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
 
   now += 1000;
   const selection = globalThis.FruitBoxEngine.findAvailableMove(decodeBoard(started.attempt.board));
-  const move = { day: start.day, revision: 0, selection };
+  const move = { roundId: start.roundId, revision: 0, selection };
   const invalid = await (await api('/move', alice, { ...move, selection: { top: 0, bottom: 1, left: 0, right: 1 }, score: 160 })).json();
   assert.equal(invalid.accepted, false);
   assert.equal(invalid.attempt.score, 0);
@@ -108,6 +118,14 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal((await (await api('/start', sameAlice, start)).json()).attempt.status, 'finished');
   assert.equal((await (await api('/move', alice, { ...move, revision: 1 })).json()).accepted, false);
 
+  now = Date.parse('2026-12-24T12:00:00+08:00');
+  const afternoon = await (await api('', alice)).json();
+  assert.equal(afternoon.roundId, '2026-12-24T12');
+  assert.equal(afternoon.attempt, null);
+  const previous = await (await api('?round=2026-12-24T00', alice)).json();
+  assert.equal(previous.attempt.revision, 1);
+  const afternoonStart = await (await api('/start', alice, { roundId: afternoon.roundId })).json();
+  assert.notEqual(afternoonStart.attempt.board, started.attempt.board);
   now = Date.parse('2026-12-25T00:00:00+08:00');
   const next = await (await api('', alice)).json();
   assert.equal(next.day, '2026-12-25');
@@ -133,7 +151,8 @@ test('honors aggregate settled days and daily rank includes players below the to
   `);
   const board = '1'.repeat(160);
   const write = (day, player, score, elapsed = 60_000, expires = null) => {
-    const start = Date.parse(day + 'T12:00:00+08:00');
+    const [date, hour = '12'] = day.split('T');
+    const start = Date.parse(`${date}T${hour}:00:00+08:00`);
     env.sqlite.prepare('INSERT OR IGNORE INTO daily_boards VALUES (?, ?)').run(day, board);
     query.run(day, player === '我' ? me : player, player, board, score, start, expires ?? start + 90_000, start + elapsed);
   };
@@ -147,8 +166,11 @@ test('honors aggregate settled days and daily rank includes players below the to
   write('2026-12-23', '丙', 50);
   write('2026-12-23', '丁', 70, 60_000, dailyTime + 1000);
   const previous = dailyTime - 2_000;
-  for (let i = 1; i <= 50; i++) write('2026-12-24', `玩家${i}`, i + 1, 1000, previous);
-  write('2026-12-24', '我', 1, 2000, previous);
+  for (let i = 1; i <= 50; i++) write('2026-12-24T00', `玩家${i}`, i + 1, 1000, previous);
+  write('2026-12-24T00', '我', 1, 2000, previous);
+  write('2026-12-24', '重置前', 160, 1000, previous);
+  write('2026-12-24', '重置前二', 159, 1000, previous);
+  env.sqlite.prepare('INSERT INTO daily_reset_archive VALUES (?)').run('2026-12-24');
 
   const api = (path, cookie) => dailyApi(request(`/api/daily${path}`, cookie), env).then(response => response.json());
   const daily = await api('', session);
@@ -161,6 +183,10 @@ test('honors aggregate settled days and daily rank includes players below the to
   assert.deepEqual(crowns.map(entry => [entry.nickname, entry.count]), [['甲', 2]]);
   assert.deepEqual(tails.map(entry => [entry.nickname, entry.count]), [['乙', 2]]);
   assert.deepEqual(regulars.map(entry => [entry.nickname, entry.count]), [['乙', 2], ['甲', 2], ['丙', 1]]);
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-25T00:00:00+08:00'));
+  const persisted = await api('/honors');
+  assert.ok(!persisted.crowns.some(entry => entry.nickname === '重置前'));
+  assert.equal(env.sqlite.prepare("SELECT COUNT(*) AS n FROM daily_attempts WHERE day = '2026-12-24'").get().n, 2);
 });
 
 test('account registration, case-insensitive login and session logout', async t => {
@@ -188,4 +214,37 @@ test('account registration, case-insensitive login and session logout', async t 
   assert.equal((await accountApi(foreign, env)).status, 403);
   await accountApi(request('/api/account/logout', user, {}), env);
   assert.equal(await state(), null);
+});
+
+test('practice records replay moves, keep best scores, and roll over the daily record only', async t => {
+  let now = dailyTime;
+  t.mock.method(Date, 'now', () => now);
+  const env = database();
+  t.after(() => env.sqlite.close());
+  const alice = await account(env, '练习一号');
+  const bob = await account(env, '练习二号');
+  const api = (path, cookie, body) => practiceApi(request(`/api/practice${path}`, cookie, body), env);
+  const engine = globalThis.FruitBoxEngine;
+  const seed = 12877;
+  const planned = engine.createSolvableBoard(seed).solution;
+  const moves = planned.slice(0, 3).map(({ selection: { top, right, bottom, left } }) => [top, right, bottom, left]);
+  const score = count => planned.slice(0, count).reduce((total, move) => total + move.cellIds.length, 0);
+  assert.equal((await api('/start', null, { seed })).status, 401);
+  const a = await (await api('/start', alice, { seed })).json();
+  assert.equal((await api('/finish', bob, { id: a.id, moves })).status, 404);
+  assert.equal((await api('/finish', alice, { id: a.id, moves: [[0, 1, 1, 0]] })).status, 400);
+  const first = await (await api('/finish', alice, { id: a.id, moves, score: 160 })).json();
+  assert.equal(first.today.personal, score(3));
+  assert.equal(first.today.global.username, '练习一号');
+  const repeated = await (await api('/finish', alice, { id: a.id, moves: [] })).json();
+  assert.equal(repeated.history.personal, score(3));
+  const b = await (await api('/start', alice, { seed })).json();
+  const lower = await (await api('/finish', alice, { id: b.id, moves: moves.slice(0, 1) })).json();
+  assert.equal(lower.today.personal, score(3));
+  assert.equal((await (await api('', bob)).json()).today.personal, 0);
+  now = Date.parse('2026-12-25T00:00:00+08:00');
+  const next = await (await api('', alice)).json();
+  assert.equal(next.today.global, null);
+  assert.equal(next.today.personal, 0);
+  assert.equal(next.history.personal, score(3));
 });

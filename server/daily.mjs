@@ -3,13 +3,24 @@ import { getAccount } from './account.mjs';
 
 const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
 const ROUND_MS = ROUND_SECONDS * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+const ROUND_WINDOW_MS = 12 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const BOARD_SIZE = BOARD_ROWS * BOARD_COLUMNS;
 const RANK_ORDER = 'score DESC, elapsedMs ASC, started_at ASC, user_id ASC';
 
 export function beijingDay(now) {
   return new Date(now + BEIJING_OFFSET).toISOString().slice(0, 10);
+}
+
+export function dailyWindow(now) {
+  const day = beijingDay(now);
+  const midnight = Date.parse(`${day}T00:00:00+08:00`);
+  const afternoon = now >= midnight + ROUND_WINDOW_MS;
+  return {
+    day,
+    roundId: `${day}T${afternoon ? '12' : '00'}`,
+    nextAt: midnight + ROUND_WINDOW_MS * (afternoon ? 2 : 1)
+  };
 }
 
 export function decodeBoard(values) {
@@ -30,7 +41,8 @@ function attemptView(attempt, now) {
   if (!attempt) return null;
   const finished = attempt.finished_at !== null || now >= attempt.expires_at;
   return {
-    day: attempt.day,
+    day: attempt.day.slice(0, 10),
+    roundId: attempt.day,
     status: finished ? 'finished' : 'playing',
     nickname: attempt.nickname,
     avatar: attempt.avatar,
@@ -57,9 +69,9 @@ async function getDayBoard(db, day) {
   return (await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(day).first()).board;
 }
 
-async function getDaily(db, day, account, now) {
+async function getDaily(db, window, account, now, roundId) {
   const [attempt, ranks] = await Promise.all([
-    account ? getAttempt(db, day, account.id) : null,
+    account ? getAttempt(db, roundId, account.id) : null,
     db.prepare(`
       WITH results AS (
         SELECT user_id, nickname, avatar, score, started_at,
@@ -73,11 +85,14 @@ async function getDaily(db, day, account, now) {
       )
       SELECT nickname, avatar, score, elapsedMs, rank, total, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
-    `).bind(day, now, account?.id ?? '').all()
+    `).bind(roundId, now, account?.id ?? '').all()
   ]);
   return json({
-    day,
-    nextAt: Date.parse(`${day}T00:00:00+08:00`) + DAY_MS,
+    day: roundId.slice(0, 10),
+    roundId,
+    currentRoundId: window.roundId,
+    nextAt: window.nextAt,
+    serverNow: now,
     account: account ? { username: account.username, avatar: account.avatar } : null,
     attempt: attemptView(attempt, now),
     leaderboard: ranks.results.filter(row => row.rank <= 50),
@@ -86,13 +101,15 @@ async function getDaily(db, day, account, now) {
   });
 }
 
-async function getHonors(db, day, now) {
+async function getHonors(db, window, now) {
   const { results } = await db.prepare(`
     WITH eligible AS (
       SELECT day, user_id, nickname, avatar, score, started_at,
         COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
       FROM daily_attempts AS attempt
-      WHERE day < ? AND score > 0 AND NOT EXISTS (
+      WHERE (day < ? OR (length(day) > 10 AND day < ?)) AND score > 0
+      AND day NOT IN (SELECT round_id FROM daily_reset_archive)
+      AND NOT EXISTS (
         SELECT 1 FROM daily_attempts AS active
         WHERE active.day = attempt.day AND active.finished_at IS NULL AND active.expires_at > ?
       )
@@ -105,7 +122,11 @@ async function getHonors(db, day, now) {
         CASE WHEN rank = 1 THEN 'crowns' ELSE 'tails' END AS category
       FROM ranked WHERE entrants >= 2 AND (rank = 1 OR rank = entrants)
       UNION ALL
-      SELECT user_id, day, nickname, avatar, 'regulars' FROM eligible
+      SELECT user_id, day, nickname, avatar, 'regulars'
+      FROM (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id, substr(day, 1, 10) ORDER BY day DESC) AS attendance
+        FROM eligible
+      ) WHERE attendance = 1
     ), totals AS (
       SELECT category, nickname, avatar,
         COUNT(*) OVER (PARTITION BY category, user_id) AS count,
@@ -117,7 +138,7 @@ async function getHonors(db, day, now) {
       FROM totals WHERE latest = 1
     )
     SELECT category, nickname, avatar, count, rank FROM places WHERE rank <= 50 ORDER BY rank
-  `).bind(day, now).all();
+  `).bind(window.day, window.roundId, now).all();
   return json({
     crowns: results.filter(entry => entry.category === 'crowns'),
     tails: results.filter(entry => entry.category === 'tails'),
@@ -125,21 +146,21 @@ async function getHonors(db, day, now) {
   });
 }
 
-async function startAttempt(db, day, account, body, now) {
-  const existing = await getAttempt(db, day, account.id);
+async function startAttempt(db, roundId, account, body, now) {
+  if (body.roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
+  const existing = await getAttempt(db, roundId, account.id);
   if (existing) return json({ attempt: attemptView(existing, now) });
-  if (body.day !== day) return json({ error: '今日棋盘已更新，请重新打开每日挑战。' }, 409);
-  const board = await getDayBoard(db, day);
+  const board = await getDayBoard(db, roundId);
   const startedAt = Date.now();
-  if (beijingDay(startedAt) !== day) return json({ error: '今日棋盘已更新，请重新打开每日挑战。' }, 409);
+  if (dailyWindow(startedAt).roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
   await db.prepare(`
     INSERT OR IGNORE INTO daily_attempts (day, user_id, nickname, avatar, board, started_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).bind(day, account.id, account.username, account.avatar, board, startedAt, startedAt + ROUND_MS).run();
-  return json({ attempt: attemptView(await getAttempt(db, day, account.id), Date.now()) });
+  `).bind(roundId, account.id, account.username, account.avatar, board, startedAt, startedAt + ROUND_MS).run();
+  return json({ attempt: attemptView(await getAttempt(db, roundId, account.id), Date.now()) });
 }
 
-function isSelection(selection) {
+export function isSelection(selection) {
   if (!selection || typeof selection !== 'object') return false;
   const { top, right, bottom, left } = selection;
   return [top, right, bottom, left].every(Number.isFinite)
@@ -148,12 +169,12 @@ function isSelection(selection) {
 }
 
 async function recordMove(db, userId, body, now) {
-  const { day, revision, selection } = body;
-  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+  const { roundId, revision, selection } = body;
+  if (typeof roundId !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:00|12)$/.test(roundId)
       || !Number.isSafeInteger(revision) || revision < 0 || !isSelection(selection)) {
     return json({ error: '选择范围无效。' }, 400);
   }
-  const attempt = await getAttempt(db, day, userId);
+  const attempt = await getAttempt(db, roundId, userId);
   if (!attempt) return json({ error: '请先开始每日挑战。' }, 404);
   if (attempt.finished_at !== null || now >= attempt.expires_at || revision !== attempt.revision) {
     return json({ attempt: attemptView(attempt, now), accepted: false });
@@ -166,22 +187,24 @@ async function recordMove(db, userId, body, now) {
     UPDATE daily_attempts SET board = ?, score = ?, revision = revision + 1, last_score_at = ?, finished_at = ?
     WHERE day = ? AND user_id = ? AND revision = ? AND finished_at IS NULL AND expires_at > ?
     RETURNING *
-  `).bind(board, score, now, score === BOARD_SIZE ? now : null, day, userId, revision, now).first();
-  if (!updated) return json({ attempt: attemptView(await getAttempt(db, day, userId), Date.now()), accepted: false });
+  `).bind(board, score, now, score === BOARD_SIZE ? now : null, roundId, userId, revision, now).first();
+  if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }
 
 export async function dailyApi(request, env) {
   const url = new URL(request.url);
   const now = Date.now();
-  const day = beijingDay(now);
+  const window = dailyWindow(now);
   if (!env.DB) return json({ error: '每日挑战暂时无法连接。' }, 503);
   if (request.method === 'GET' && url.pathname === '/api/daily/honors') {
-    return getHonors(env.DB, day, now);
+    return getHonors(env.DB, window, now);
   }
   const account = await getAccount(request, env.DB);
   if (request.method === 'GET' && url.pathname === '/api/daily') {
-    return getDaily(env.DB, day, account, now);
+    const previous = dailyWindow(window.nextAt - ROUND_WINDOW_MS - 1).roundId;
+    const requested = url.searchParams.get('round');
+    return getDaily(env.DB, window, account, now, requested === previous ? previous : window.roundId);
   }
   if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);
@@ -195,5 +218,5 @@ export async function dailyApi(request, env) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: '请求格式无效。' }, 400); }
   if (!body || typeof body !== 'object') return json({ error: '请求格式无效。' }, 400);
-  return url.pathname.endsWith('/start') ? startAttempt(env.DB, day, account, body, now) : recordMove(env.DB, account.id, body, now);
+  return url.pathname.endsWith('/start') ? startAttempt(env.DB, window.roundId, account, body, now) : recordMove(env.DB, account.id, body, now);
 }

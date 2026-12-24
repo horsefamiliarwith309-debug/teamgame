@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#dff3ff">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=14">
+    <link rel="stylesheet" href="styles.css?v=15">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -17,11 +17,12 @@
         </div>
         <div class="lobby-actions">
           <button class="mode-button mode-daily" id="daily-entry" type="button">
-            <span aria-hidden="true">🏆</span><span><strong>每日挑战</strong><small>同一棋盘 · 每天一局</small></span><span aria-hidden="true">›</span>
+            <span aria-hidden="true">🏆</span><span><strong>每日挑战</strong><small>每天两场 · 每场一局</small></span><span aria-hidden="true">›</span>
           </button>
           <button class="mode-button" id="practice-entry" type="button">
-            <span aria-hidden="true">✦</span><span><strong>自由练习</strong><small id="lobby-best">最高 0 分</small></span><span aria-hidden="true">›</span>
+            <span aria-hidden="true">✦</span><span><strong>自由练习</strong><small class="lobby-practice-best"><span id="lobby-best">今日最高 0 分</span><span id="lobby-global" hidden></span></small></span><span aria-hidden="true">›</span>
           </button>
+          <button class="text-button" id="practice-records-entry" type="button">练习纪录 ›</button>
         </div>
       </section>
       <div class="game-shell" id="round-view" aria-label="凑个十小游戏" hidden>
@@ -34,12 +35,13 @@
               <button id="pause" type="button" disabled><span aria-hidden="true">Ⅱ</span> 暂停</button>
               <button id="reset" type="button"><span aria-hidden="true">↻</span> 重开</button>
               <button id="pale" type="button" aria-pressed="false"><span aria-hidden="true">◐</span> 淡色</button>
-              <button id="sound" type="button" aria-pressed="true"><span aria-hidden="true">◖</span> 声音</button>
+              <button id="sound" type="button" aria-pressed="true">音效 · 开</button>
+              <button id="music" type="button" aria-pressed="true">音乐 · 开</button>
               <a href="LICENSE" target="_blank" rel="noopener">开源许可</a>
             </div>
           </details>
           <div class="score-strip"><span>当前得分</span><strong id="score">0<small>/160</small></strong></div>
-          <div class="best-score"><span>最高</span><strong id="best">0</strong></div>
+          <div class="best-score"><span id="best-label">今日最高</span><strong id="best">0</strong></div>
         </header>
         <div class="timer-row">
           <div class="timer-track" id="timer" role="progressbar" aria-label="剩余时间" aria-valuenow="100"><b id="timer-bar"></b></div>
@@ -51,6 +53,9 @@
               <h2 id="overlay-title" tabindex="-1"></h2>
               <p id="overlay-copy"></p>
               <div id="practice-summary" hidden></div>
+              <div id="practice-result-records" hidden></div>
+              <p id="practice-save-status" role="status" hidden></p>
+              <button class="text-button" id="practice-save-retry" type="button" hidden>重试保存</button>
               <button class="primary-button" id="overlay-action" type="button">再来一局</button>
               <button class="text-button" id="round-back" type="button">返回大厅</button>
             </div>
@@ -68,15 +73,17 @@
         <div class="daily-banner">
           <h2 id="daily-title">每日挑战</h2>
           <p class="daily-status" id="daily-status" role="status"></p>
+          <p class="daily-countdown" id="daily-countdown" hidden>下一场还有 <strong></strong></p>
         </div>
         <div class="daily-body">
           <section class="daily-summary" id="daily-summary" aria-labelledby="daily-result-title" hidden>
             <h3 id="daily-result-title" tabindex="-1">本局结算</h3>
             <div id="daily-summary-content"></div>
             <div class="summary-actions">
-              <button class="daily-action" id="result-rank" type="button">查看今日排行</button>
+              <button class="daily-action" id="result-rank" type="button">查看本轮排行</button>
               <button class="text-button" id="result-practice" type="button">去自由练习</button>
             </div>
+            <button class="daily-action" id="daily-next" type="button" hidden>进入新一场</button>
           </section>
           <div class="daily-account" id="daily-account" hidden>
               <form id="account-form" hidden>
@@ -98,25 +105,36 @@
                   <button class="text-button" id="account-toggle" type="button">注册账号</button>
                 </div>
               </form>
-              <button id="daily-start" class="daily-action" type="button" hidden>开始今日挑战</button>
+              <button id="daily-start" class="daily-action" type="button" hidden>开始本轮挑战</button>
               <button id="daily-resume" class="daily-action" type="button" hidden>继续本局</button>
               <button class="text-button" id="account-logout" type="button" hidden>退出账号</button>
           </div>
           <div class="rank-switcher" role="group" aria-label="排行榜类别">
-            <button data-board="today" type="button" aria-pressed="true">今日排行</button>
+            <button data-board="today" type="button" aria-pressed="true">本轮排行</button>
             <button data-board="crowns" type="button" aria-pressed="false">夺冠王</button>
             <button data-board="tails" type="button" aria-pressed="false">吊车尾</button>
             <button data-board="regulars" type="button" aria-pressed="false">出勤王</button>
           </div>
           <section aria-labelledby="rank-title">
             <div class="rank-heading">
-              <h3 id="rank-title" tabindex="-1">今日排行</h3>
+              <h3 id="rank-title" tabindex="-1">本轮排行</h3>
               <span id="rank-meta"></span>
             </div>
             <ol class="podium" id="podium" aria-label="前三名" hidden></ol>
             <ol class="rank-list" id="daily-ranks" aria-label="排行榜" hidden></ol>
             <p id="rank-empty" role="status">暂时没有成绩</p>
           </section>
+        </div>
+      </section>
+      <section class="daily-card" id="practice-records-panel" aria-labelledby="practice-records-title" hidden>
+        <header class="daily-nav">
+          <button id="practice-records-back" type="button">‹ 大厅</button>
+        </header>
+        <div class="daily-banner"><h2 id="practice-records-title">练习纪录</h2></div>
+        <div class="daily-body">
+          <div id="practice-records-content"></div>
+          <button class="daily-action" id="practice-records-play" type="button">开始练习</button>
+          <button class="text-button" id="practice-records-login" type="button">登录账号</button>
         </div>
       </section>
     </main>
@@ -129,6 +147,6 @@
       <dl class="summary-stats"></dl>
     </template>
     <script src="engine.js?v=11"></script>
-    <script src="app.js?v=11"></script>
+    <script src="app.js?v=12"></script>
   </body>
 </html>

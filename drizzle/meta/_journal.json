@@ -2,6 +2,8 @@
   "version": "7",
   "dialect": "sqlite",
   "entries": [
-    { "idx": 0, "version": "6", "when": 1798080240000, "tag": "0000_daily_challenges", "breakpoints": true }
+    { "idx": 0, "version": "6", "when": 1798080240000, "tag": "0000_daily_challenges", "breakpoints": true },
+    { "idx": 1, "version": "6", "when": 1798083840000, "tag": "0001_practice_records", "breakpoints": true },
+    { "idx": 2, "version": "6", "when": 1798083840001, "tag": "0002_archive_reset_round", "breakpoints": true }
   ]
 }

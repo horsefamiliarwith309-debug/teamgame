@@ -199,11 +199,18 @@ a { color: inherit; }
   text-shadow: 0 2px 0 #fffaf0, 0 5px 0 #84b7df9c;
 }
 .lobby-actions {
+  position: relative;
   display: grid;
   gap: 12px;
   width: min(100%, 460px);
   margin-inline: auto;
   padding-inline: max(22px, env(safe-area-inset-left)) max(22px, env(safe-area-inset-right));
+}
+.lobby-actions #practice-records-entry {
+  position: absolute;
+  inset: 100% 22px auto auto;
+  color: #164e75;
+  text-shadow: 0 1px #ecf9ff;
 }
 .mode-button {
   display: grid;
@@ -222,8 +229,11 @@ a { color: inherit; }
 .mode-daily, .daily-action { border-color: #c88c31; color: #56370e; background: linear-gradient(#fff0a9, #ffd169); box-shadow: 0 3px 0 #c48a32, 0 8px 20px #ad732426; }
 .mode-button:active, .daily-action:active { transform: translateY(2px); }
 .mode-button strong, .mode-button small { display: block; }
+.mode-button > :nth-child(2) { min-width: 0; }
 .mode-button strong { font-size: 20px; line-height: 1.2; }
 .mode-button small { margin-top: 3px; font-size: 12px; font-weight: 650; }
+.mode-button .lobby-practice-best { display: flex; gap: 7px; white-space: nowrap; }
+#lobby-global { overflow: hidden; text-overflow: ellipsis; }
 .mode-button > :is(:first-child, :last-child) { text-align: center; font-size: 24px; }
 .daily-card { padding: 0 env(safe-area-inset-right) max(14px, env(safe-area-inset-bottom)) env(safe-area-inset-left); }
 .daily-nav, .daily-banner, .daily-body { width: min(100%, 500px); margin-inline: auto; }
@@ -234,6 +244,9 @@ a { color: inherit; }
 .daily-banner { padding: 12px 16px 20px; text-align: center; background: radial-gradient(ellipse at 50% 110%, #fff1c0, transparent 76%); }
 .daily-banner h2 { margin: 0; color: #205577; font-size: clamp(31px, 8vw, 40px); font-weight: 950; text-shadow: 0 3px 0 #fff5d7; }
 .daily-status { margin: 4px 0 0; color: #44677e; font-size: 13px; line-height: 1.45; }
+.daily-countdown { margin: 8px 0 0; color: #27587b; font-size: 13px; }
+.daily-countdown strong { border-radius: 7px; background: #fff7d8; padding: 3px 8px; font-variant-numeric: tabular-nums; }
+#daily-next { margin-top: 9px; }
 .daily-body { padding: 0 13px 16px; }
 .daily-account { padding: 10px; margin-bottom: 13px; border: 1px solid #a3cce5; border-radius: 12px; background: #f2fbff; }
 .daily-account form { display: grid; gap: 5px; }
@@ -264,6 +277,15 @@ a { color: inherit; }
 .summary-progress progress::-moz-progress-bar { border-radius: 99px; background: #268abf; }
 .summary-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; }
 .summary-stats > div { padding: 6px 2px; border-radius: 7px; background: #e7f3fa; }
+#practice-summary .summary-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.practice-record-row { margin: 9px 0 0; padding: 7px; border: 1px solid #a5cde5; border-radius: 9px; background: #f1faff; text-align: left; }
+.practice-record-row h3 { margin: 0 0 4px; color: #245477; font-size: 13px; }
+.practice-record-pair { display: grid; grid-template-columns: minmax(0, .75fr) minmax(0, 1.5fr); gap: 6px; }
+.practice-record-pair > div { display: grid; min-width: 0; gap: 2px; }
+.practice-record-pair span { color: #44677e; font-size: 11px; }
+.practice-record-pair strong { color: #244d70; font-size: 13px; overflow-wrap: anywhere; }
+#practice-records-play { margin-top: 14px; }
+#practice-save-status { margin: 8px 0 0; }
 .summary-label { color: #426480; font-size: 11px; }
 .summary-value { margin: 2px 0 0; color: #244d70; font-size: clamp(13px, 4vw, 16px); font-weight: 850; font-variant-numeric: tabular-nums; }
 .summary-actions { display: flex; gap: 6px; align-items: center; margin-top: 12px; }

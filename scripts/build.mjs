@@ -17,6 +17,7 @@ const files = {
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/assets/lobby.jpg': ['assets/lobby.jpg', 'image/jpeg', true],
   '/assets/clear.m4a': ['assets/clear.m4a', 'audio/mp4', true],
+  '/assets/background.m4a': ['assets/background.m4a', 'audio/mp4', true],
   '/LICENSE': ['LICENSE', 'text/plain; charset=utf-8']
 };
 const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type, binary = false]]) =>
@@ -25,6 +26,7 @@ const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(as
 
 const entry = `import { dailyApi } from './server/daily.mjs';
 import { accountApi } from './server/account.mjs';
+import { practiceApi } from './server/practice.mjs';
 
 const assets = ${JSON.stringify(assets)};
 
@@ -33,17 +35,34 @@ export default { async fetch(request, env) {
   const path = url.pathname;
   try {
     if (path.startsWith('/api/account/')) return await accountApi(request, env);
+    if (path === '/api/practice' || path.startsWith('/api/practice/')) return await practiceApi(request, env);
     if (path.startsWith('/api/')) return await dailyApi(request, env);
     const asset = Object.hasOwn(assets, path) ? assets[path] : null;
     if (!asset) return new Response(null, { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
     const body = asset.binary ? Uint8Array.from(atob(asset.body), byte => byte.charCodeAt(0)) : asset.body;
-    return new Response(request.method === 'HEAD' ? null : body, { headers: {
+    const headers = {
       'content-type': asset.type,
       'cache-control': 'no-cache',
       'referrer-policy': 'same-origin',
       'x-content-type-options': 'nosniff'
-    } });
+    };
+    if (asset.type.startsWith('audio/')) {
+      headers['accept-ranges'] = 'bytes';
+      const range = /^bytes=(\\d*)-(\\d*)$/.exec(request.headers.get('range') || '');
+      if (range && (range[1] || range[2])) {
+        const last = body.length - 1;
+        const start = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]));
+        const end = range[1] && range[2] ? Math.min(last, Number(range[2])) : last;
+        if (start > end) return new Response(null, {
+          status: 416, headers: { ...headers, 'content-range': 'bytes */' + body.length }
+        });
+        headers['content-range'] = 'bytes ' + start + '-' + end + '/' + body.length;
+        headers['content-length'] = String(end - start + 1);
+        return new Response(request.method === 'HEAD' ? null : body.subarray(start, end + 1), { status: 206, headers });
+      }
+    }
+    return new Response(request.method === 'HEAD' ? null : body, { headers });
   } catch (error) {
     console.error('Game request failed', path, error instanceof Error ? error.name : 'Error');
     return Response.json({ error: '服务器暂时无法处理请求，请稍后再试。' }, { status: 503, headers: { 'cache-control': 'no-store' } });
