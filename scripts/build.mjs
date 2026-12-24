@@ -27,6 +27,7 @@ const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(as
 const entry = `import { dailyApi } from './server/daily.mjs';
 import { accountApi } from './server/account.mjs';
 import { practiceApi } from './server/practice.mjs';
+import { adminApi } from './server/admin.mjs';
 
 const assets = ${JSON.stringify(assets)};
 
@@ -34,6 +35,7 @@ export default { async fetch(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   try {
+    if (path.startsWith('/api/admin/')) return await adminApi(request, env);
     if (path.startsWith('/api/account/')) return await accountApi(request, env);
     if (path === '/api/practice' || path.startsWith('/api/practice/')) return await practiceApi(request, env);
     if (path.startsWith('/api/')) return await dailyApi(request, env);

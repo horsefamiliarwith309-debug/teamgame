@@ -71,6 +71,7 @@ const dailyStart = document.querySelector("#daily-start");
 const dailyResume = document.querySelector("#daily-resume");
 const dailyRefresh = document.querySelector("#daily-refresh");
 const dailyAccount = document.querySelector("#daily-account");
+const managePlayers = document.querySelector("#manage-players");
 const dailySummary = document.querySelector("#daily-summary");
 const dailyResultTitle = document.querySelector("#daily-result-title");
 const dailySummaryContent = document.querySelector("#daily-summary-content");
@@ -655,17 +656,18 @@ function renderDailyPanel(data) {
   dailyDate.dateTime = day;
   accountForm.hidden = Boolean(account);
   dailyAccount.hidden = false;
+  managePlayers.hidden = !account?.isAdmin;
   accountLogout.hidden = !account;
   dailyStart.hidden = Boolean(past) || !account || Boolean(attempt);
   dailyResume.hidden = attempt?.status !== "playing" || roundId.length === 10;
   dailySummary.hidden = attempt?.status !== "finished";
   dailyNext.hidden = !past;
   if (!dailySummary.hidden) {
-    dailyStatus.textContent = past ? "往期战绩" : myRank ? "成绩已计入本轮排行" : "本轮已完赛";
+    dailyStatus.textContent = data.excluded ? "本场成绩已从排行榜中移除" : past ? "往期战绩" : myRank ? "成绩已计入本轮排行" : "本轮已完赛";
     dailyResultTitle.textContent = attempt.score === TOTAL_APPLES ? "全部清除！" : "本局结算";
     renderSummary(dailySummaryContent, {
       score: attempt.score, clears: attempt.revision, playedMs: attempt.playedMs ?? attempt.durationMs,
-      metric: [past ? "往期名次" : "本轮名次", myRank ? `第 ${myRank.rank} 名` : past ? "未上榜" : "更新中"],
+      metric: [past ? "往期名次" : "本轮名次", myRank ? `第 ${myRank.rank} 名` : data.excluded || past ? "未上榜" : "更新中"],
       highlight: myRank?.rank === 1 ? past ? "🏆 第 1 名" : "🏆 暂居榜首" : ""
     });
   } else if (attempt) {
@@ -683,7 +685,7 @@ function renderDailyPanel(data) {
 
 function updateDailyCountdown() {
   const data = dailyData;
-  if (status !== "daily-menu" || !data || selectedPastRound()) return;
+  if (status !== "daily-menu" || !data || selectedPastRound() || adminPanel.open) return;
   const left = Math.ceil((data.nextAt - Date.now() - dailyClockOffset) / 1000);
   if (left <= 0) {
     openDaily();
@@ -964,6 +966,129 @@ dailyStart.addEventListener("click", async () => {
   } finally { dailyStart.disabled = false; }
 });
 document.querySelector("#daily-back").addEventListener("click", goHome);
+const adminPanel = document.querySelector("#admin-panel");
+const playerSearch = document.querySelector("#player-search");
+const playerChoice = document.querySelector("#player-choice");
+const playerEditor = document.querySelector("#player-editor");
+const playerProfile = document.querySelector("#edit-player");
+const playerRanking = document.querySelector("#player-ranking");
+const playerRecords = document.querySelector("#player-records");
+const adminNote = document.querySelector("#admin-note");
+playerProfile.elements.avatar.replaceChildren(...Array.from(avatarInput.options, option => option.cloneNode(true)));
+let adminPlayers = [];
+let adminRequest = 0;
+let adminBusy = false;
+
+function currentPlayer() {
+  return adminPlayers.find(player => player.id === playerChoice.value);
+}
+
+async function loadPlayers(keepId) {
+  const request = ++adminRequest;
+  playerChoice.disabled = playerEditor.hidden = true;
+  adminNote.textContent = "正在查找玩家…";
+  const q = playerSearch.querySelector("input").value;
+  try {
+    const { players } = await apiRequest(`/api/admin/players?q=${encodeURIComponent(q)}`);
+    if (request !== adminRequest) return;
+    adminPlayers = players;
+    playerChoice.replaceChildren(...players.map(player =>
+      new Option(`${player.avatar} ${player.username}${player.admin ? " · 管理员" : player.unranked ? " · 已停榜" : ""}`, player.id)
+    ));
+    if (players.some(player => player.id === keepId)) playerChoice.value = keepId;
+    playerChoice.disabled = !players.length;
+    await showPlayer();
+  } catch (error) {
+    if (request === adminRequest) adminNote.textContent = error.message;
+  }
+}
+
+async function showPlayer() {
+  const player = currentPlayer();
+  const request = ++adminRequest;
+  playerEditor.hidden = true;
+  playerRecords.replaceChildren();
+  if (!player || player.admin) {
+    adminNote.textContent = player ? "管理员账号受保护。" : "没有找到玩家。";
+    return;
+  }
+  adminNote.textContent = "正在加载成绩…";
+  try {
+    const { records } = await apiRequest(`/api/admin/records?id=${encodeURIComponent(player.id)}`);
+    if (request !== adminRequest) return;
+    adminNote.textContent = `参加挑战 ${player.attempts} 场 · ${player.unranked ? "全部榜单已停用" : "正常参与排名"}`;
+    playerProfile.elements.username.value = player.username;
+    playerProfile.elements.avatar.value = player.avatar;
+    playerRanking.textContent = player.unranked ? "恢复玩家上榜资格" : "从全部榜单剔除该玩家";
+    playerEditor.hidden = false;
+    if (!records.length) playerRecords.textContent = "暂无成绩";
+    for (const record of records) {
+      const name = record.kind === "daily"
+        ? roundLabel(record.day, dailyData.pastRounds.find(round => round.roundId === record.day)?.reset)
+        : `${record.day} · 练习最高`;
+      const row = document.createElement("div");
+      const toggle = rankText("button", "text-button", record.excluded ? "恢复" : "剔除");
+      toggle.type = "button";
+      toggle.addEventListener("click", () => moderate({
+        action: record.kind, day: record.day, exclude: !record.excluded
+      }, `${toggle.textContent}「${player.username}」在 ${name} 的 ${record.score} 分成绩？`));
+      row.append(rankText("span", "", name), rankText("strong", "", `${record.score} 分`), toggle);
+      playerRecords.append(row);
+    }
+  } catch (error) {
+    if (request === adminRequest) adminNote.textContent = error.message;
+  }
+}
+
+async function moderate(change, confirmation) {
+  const player = currentPlayer();
+  if (adminBusy || !player || !window.confirm(confirmation)) return;
+  adminBusy = true;
+  playerEditor.inert = playerSearch.inert = playerChoice.disabled = true;
+  adminNote.textContent = "正在保存…";
+  try {
+    await apiRequest("/api/admin/update", { id: player.id, ...change });
+    loadPracticeRecords();
+    await openDaily({ roundId: selectedPastRound() });
+    if (change.username) playerSearch.querySelector("input").value = change.username;
+    if (adminPanel.open) await loadPlayers(player.id);
+  } catch (error) {
+    adminNote.textContent = error.message;
+    playerChoice.disabled = false;
+  } finally {
+    adminBusy = playerEditor.inert = playerSearch.inert = false;
+    if (adminPanel.open && adminPlayers.length) playerChoice.disabled = false;
+  }
+}
+
+managePlayers.addEventListener("click", () => {
+  adminPanel.showModal();
+  loadPlayers();
+});
+document.querySelector("#admin-close").addEventListener("click", () => adminPanel.close());
+adminPanel.addEventListener("close", () => {
+  adminRequest++;
+  adminPlayers = [];
+  playerChoice.replaceChildren();
+  playerRecords.replaceChildren();
+  playerProfile.reset();
+  playerSearch.reset();
+  playerEditor.hidden = true;
+});
+playerSearch.addEventListener("submit", event => { event.preventDefault(); loadPlayers(); });
+playerChoice.addEventListener("change", showPlayer);
+playerProfile.addEventListener("submit", event => {
+  event.preventDefault();
+  const username = playerProfile.elements.username.value.trim();
+  moderate({ action: "profile", username, avatar: playerProfile.elements.avatar.value },
+    `确认更新「${currentPlayer().username}」的资料？之后请用「${username}」登录，历史榜单也会同步更新。`);
+});
+playerRanking.addEventListener("click", () => {
+  const player = currentPlayer();
+  moderate({ action: "player", exclude: !player.unranked }, player.unranked
+    ? `恢复「${player.username}」的上榜资格？已单独剔除的记录仍会隐藏。`
+    : `将「${player.username}」的历史和今后成绩从全部排行中移除？该玩家仍能正常游戏。`);
+});
 document.querySelector("#result-rank").addEventListener("click", () => {
   showRank("today");
   rankTitle.focus({ preventScroll: true });

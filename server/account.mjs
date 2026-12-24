@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 
 const COOKIE = '__Host-cougeshi-session';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
-const AVATARS = new Set(['🐱', '🐶', '🐼', '🦊', '🐰', '🐻', '🐸', '🐯']);
+export const AVATARS = new Set(['🐱', '🐶', '🐼', '🦊', '🐰', '🐻', '🐸', '🐯']);
 const PASSWORD_COST = 10;
 const MIN_PASSWORD_LENGTH = 8;
 const DUMMY_HASH = '$2b$10$gSUpyn7MriZKmzcJi7QkCOcnV31Y30bzJy6VEcTkq/QEZ0BWKHZlK';
@@ -31,7 +31,8 @@ export async function getAccount(request, db) {
   const token = sessionToken(request);
   if (!token) return null;
   return db.prepare(`
-    SELECT accounts.id, accounts.username, accounts.avatar
+    SELECT accounts.id, accounts.username, accounts.avatar, accounts.unranked,
+      EXISTS (SELECT 1 FROM game_admins WHERE user_id = accounts.id) AS isAdmin
     FROM account_sessions JOIN accounts ON accounts.id = account_sessions.user_id
     WHERE token_hash = ? AND expires_at > ?
   `).bind(await digest(token), Date.now()).first();
@@ -47,7 +48,7 @@ async function issueSession(db, account) {
   return response({ account: { username: account.username, avatar: account.avatar } }, 200, token);
 }
 
-function parseName(value) {
+export function parseName(value) {
   const username = typeof value === 'string' ? value.trim().normalize('NFKC') : '';
   return /^[\p{Script=Han}a-zA-Z0-9_-]{2,16}$/u.test(username) ? username : '';
 }

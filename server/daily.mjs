@@ -84,7 +84,9 @@ async function getDaily(db, window, account, now, requested) {
       WITH results AS (
         SELECT user_id, nickname, avatar, score, started_at,
           COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
-        FROM daily_attempts WHERE day = ? AND (finished_at IS NOT NULL OR expires_at <= ?)
+        FROM daily_attempts WHERE day = ? AND excluded = 0
+          AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
+          AND (finished_at IS NOT NULL OR expires_at <= ?)
       ), ranked AS (
         SELECT nickname, avatar, score, elapsedMs, user_id,
           ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}) AS rank,
@@ -102,8 +104,9 @@ async function getDaily(db, window, account, now, requested) {
     pastRounds: historical.results,
     nextAt: window.nextAt,
     serverNow: now,
-    account: account ? { username: account.username, avatar: account.avatar } : null,
+    account: account ? { username: account.username, avatar: account.avatar, isAdmin: Boolean(account.isAdmin) } : null,
     attempt: attemptView(attempt, now),
+    excluded: Boolean(attempt && (attempt.excluded || account?.unranked)),
     leaderboard: ranks.results.filter(row => row.rank <= 50),
     myRank: ranks.results.find(row => row.isMe) ?? null,
     rankedCount: ranks.results[0]?.total ?? 0
@@ -116,10 +119,13 @@ async function getHonors(db, window, now) {
       SELECT day, user_id, nickname, avatar, score, started_at,
         COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
       FROM daily_attempts AS attempt
-      WHERE day < ? AND score > 0
+      WHERE day < ? AND score > 0 AND excluded = 0
+      AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
       AND NOT EXISTS (
         SELECT 1 FROM daily_attempts AS active
-        WHERE active.day = attempt.day AND active.finished_at IS NULL AND active.expires_at > ?
+        WHERE active.day = attempt.day AND active.excluded = 0
+        AND active.user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
+        AND active.finished_at IS NULL AND active.expires_at > ?
       )
     ), ranked AS (
       SELECT *, ROW_NUMBER() OVER (PARTITION BY day ORDER BY ${RANK_ORDER}) AS rank,

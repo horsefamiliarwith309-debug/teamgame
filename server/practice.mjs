@@ -14,13 +14,13 @@ async function records(db, account, now) {
   const best = (condition, ...parameters) => db.prepare(`
     SELECT accounts.username, accounts.avatar, practice_records.score
     FROM practice_records JOIN accounts ON accounts.id = practice_records.user_id
-    ${condition}
+    WHERE excluded = 0 AND accounts.unranked = 0 ${condition}
     ORDER BY practice_records.score DESC, recorded_at ASC, user_id ASC LIMIT 1
   `).bind(...parameters).first();
   const [todayPersonal, todayGlobal, historyPersonal, historyGlobal] = await Promise.all([
-    account ? best('WHERE day = ? AND user_id = ?', day, account.id) : null,
-    best('WHERE day = ?', day),
-    account ? best('WHERE user_id = ?', account.id) : null,
+    account ? best('AND day = ? AND user_id = ?', day, account.id) : null,
+    best('AND day = ?', day),
+    account ? best('AND user_id = ?', account.id) : null,
     best('')
   ]);
   return {

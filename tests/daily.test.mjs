@@ -4,12 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { beijingDay, dailyApi, dailyWindow, decodeBoard } from '../server/daily.mjs';
 import { accountApi } from '../server/account.mjs';
+import { adminApi } from '../server/admin.mjs';
 import { practiceApi } from '../server/practice.mjs';
 
 const origin = 'https://game.example';
 const sql = await readFile(new URL('../drizzle/0000_daily_challenges.sql', import.meta.url), 'utf8');
 const practiceSql = await readFile(new URL('../drizzle/0001_practice_records.sql', import.meta.url), 'utf8');
 const resetSql = await readFile(new URL('../drizzle/0002_archive_reset_round.sql', import.meta.url), 'utf8');
+const adminSql = await readFile(new URL('../drizzle/0003_player_management.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -18,6 +20,7 @@ function database() {
   sqlite.exec(sql);
   sqlite.exec(practiceSql);
   sqlite.exec(resetSql);
+  sqlite.exec(adminSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -260,4 +263,69 @@ test('practice records replay moves, keep best scores, and roll over the daily r
   assert.equal(next.today.global, null);
   assert.equal(next.today.personal, 0);
   assert.equal(next.history.personal, score(3));
+});
+
+test('only assigned admins can edit players and reversibly exclude scores across boards', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  t.mock.method(Date, 'now', () => dailyTime);
+  const root = await account(env, '管理员');
+  const user = await account(env, '参赛者');
+  const lookup = name => env.sqlite.prepare('SELECT id FROM accounts WHERE username = ?').get(name).id;
+  const id = lookup('参赛者');
+  const adminId = lookup('管理员');
+  const api = (path, cookie, body) => adminApi(request('/api/admin/' + path, cookie, body), env);
+  const update = body => api('update', root, { id, ...body });
+  const daily = path => dailyApi(request('/api/daily' + path, user), env).then(r => r.json());
+  const best = () => practiceApi(request('/api/practice', user), env).then(r => r.json());
+  assert.equal((await api('players', root)).status, 403);
+  env.sqlite.prepare('INSERT INTO game_admins VALUES (?)').run(adminId);
+  assert.equal((await (await dailyApi(request('/api/daily', root), env)).json()).account.isAdmin, true);
+  assert.equal((await api('players', null)).status, 403);
+  assert.equal((await api('records?id=' + id, user)).status, 403);
+  const day = '2026-12-23T12';
+  const move = { action: 'daily', id, day, exclude: true };
+  assert.equal((await api('update', user, move)).status, 403);
+  assert.equal((await update({ id: adminId, action: 'player', exclude: true })).status, 403);
+  const foreign = request('/api/admin/update', root, move);
+  foreign.headers.set('origin', 'https://other.example');
+  assert.equal((await adminApi(foreign, env)).status, 403);
+  const list = await (await api('players?q=参赛', root)).json();
+  assert.equal(list.players.length, 1);
+  assert.equal(list.players[0].id, id);
+  assert.ok(!JSON.stringify(list).includes('password'));
+  const board = '5'.repeat(160);
+  env.sqlite.prepare('INSERT INTO daily_boards VALUES (?, ?)').run(day, board);
+  for (const [player, nick, points] of [[id, '参赛者', 30], ['other', '对手', 20]]) {
+    env.sqlite.prepare("INSERT INTO daily_attempts (day,user_id,nickname,avatar,board,score,started_at,expires_at) VALUES (?,?,?,'🐱',?,?,?,?)")
+      .run(day, player, nick, board, points, dailyTime - 100000, dailyTime - 10000);
+  }
+  env.sqlite.prepare("INSERT INTO practice_records (day,user_id,score,recorded_at) VALUES ('2026-12-24',?,60,?)").run(id, dailyTime);
+  assert.equal((await (await api('records?id=' + id, root)).json()).records.length, 2);
+  assert.equal((await update({ action:'profile', username:'管理员', avatar:'🐱' })).status, 409);
+  assert.equal((await update({ action:'profile', username:'新玩家', avatar:'🐱' })).status, 200);
+  const history = () => daily('?round=' + day);
+  assert.equal((await history()).myRank.nickname, '新玩家');
+  assert.equal((await daily('/honors')).crowns[0].nickname, '新玩家');
+  assert.equal((await update(move)).status, 200);
+  assert.equal((await history()).myRank, null);
+  assert.equal((await history()).attempt.score, 30);
+  assert.equal((await daily('/honors')).crowns.length, 0);
+  assert.equal((await daily('/honors')).regulars.length, 1);
+  assert.equal((await best()).today.global.score, 60);
+  assert.equal((await update({ ...move, exclude:false })).status, 200);
+  assert.equal((await history()).myRank.rank, 1);
+  assert.equal((await daily('/honors')).crowns.length, 1);
+  assert.equal((await update({action:'practice',day:'2026-12-24',exclude:true})).status, 200);
+  assert.equal((await best()).history.global, null);
+  await update({action:'player',exclude:true});
+  assert.equal((await history()).rankedCount, 1);
+  await update({action:'player',exclude:false});
+  assert.equal((await history()).rankedCount, 2);
+  assert.equal((await best()).history.global, null);
+  await update({action:'practice',day:'2026-12-24',exclude:false});
+  assert.equal((await best()).history.global.score, 60);
+  assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS count FROM moderation_log').get().count, 7);
+  env.sqlite.exec('DELETE FROM game_admins');
+  assert.equal((await api('players', root)).status, 403);
 });

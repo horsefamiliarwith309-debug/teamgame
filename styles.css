@@ -262,6 +262,15 @@ a { color: inherit; }
 .daily-card .text-button { min-height: 38px; color: #285d84; }
 .daily-action { display: block; width: 100%; min-height: 42px; padding: 8px; border-style: solid; border-width: 1px; border-radius: 8px; font-weight: 850; }
 .daily-card button:disabled { opacity: .55; }
+.admin-panel { width: min(100%, 480px); min-height: 0; max-height: 92dvh; border: 0; border-radius: 16px; background: #e8f6ff; }
+.admin-panel::backdrop { background: #15375477; }
+.admin-panel h2, .admin-panel h3 { margin: 8px 0; font-size: 18px; }
+.admin-panel form { display: grid; gap: 8px; margin-block: 10px; }
+#player-search { grid-template-columns: minmax(0, 1fr) auto; }
+#player-editor label { display: grid; gap: 5px; }
+#admin-note { color: #355571; font-size: 13px; }
+#player-records > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 6px; border-top: 1px solid #b5d3eb; font-size: 13px; }
+#player-ranking, #player-records button { color: #993d1f; }
 .daily-account:has(#account-form[hidden]):has(#daily-start[hidden]):has(#daily-resume[hidden]) { min-height: 0; padding-block: 0; text-align: right; }
 .rank-switcher { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; padding: 4px; border: 1px solid #a4c9e4; border-radius: 11px; background: #e6f4fc; }
 .rank-switcher button { min-height: 38px; padding: 5px 2px; border: 0; border-radius: 7px; color: #305873; background: transparent; font-size: 13px; font-weight: 800; }

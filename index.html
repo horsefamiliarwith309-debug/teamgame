@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=16">
+    <link rel="stylesheet" href="styles.css?v=17">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -113,6 +113,7 @@
               </form>
               <button id="daily-start" class="daily-action" type="button" hidden>开始本轮挑战</button>
               <button id="daily-resume" class="daily-action" type="button" hidden>继续本局</button>
+              <button class="text-button" id="manage-players" type="button" hidden>玩家管理</button>
               <button class="text-button" id="account-logout" type="button" hidden>退出账号</button>
           </div>
           <div class="rank-switcher" role="group" aria-label="排行榜类别">
@@ -153,6 +154,30 @@
       <dl class="summary-stats"></dl>
     </template>
     <script src="engine.js?v=11"></script>
-    <script src="app.js?v=13"></script>
+    <dialog id="admin-panel" class="daily-card admin-panel" aria-labelledby="admin-title">
+      <header class="daily-nav"><h2 id="admin-title">玩家管理</h2>
+        <button type="button" id="admin-close">关闭</button>
+      </header>
+      <div class="daily-body">
+        <form id="player-search">
+          <input aria-label="搜索用户名" placeholder="搜索用户名" maxlength="16" type="search">
+          <button class="daily-action">搜索</button>
+        </form>
+        <label for="player-choice">选择玩家</label>
+        <select id="player-choice"></select>
+        <p id="admin-note" role="status"></p>
+        <section id="player-editor" hidden>
+          <form id="edit-player">
+            <label>登录用户名<input name="username" minlength="2" maxlength="16" required autocomplete="off"></label>
+            <label>头像<select name="avatar"></select></label>
+            <button class="daily-action">保存玩家信息</button>
+          </form>
+          <button type="button" class="text-button" id="player-ranking"></button>
+          <h3>每日挑战和练习纪录</h3>
+          <div id="player-records"></div>
+        </section>
+      </div>
+    </dialog>
+    <script src="app.js?v=14"></script>
   </body>
 </html>
