@@ -12,7 +12,13 @@
 
 只试玩自由练习时，可在项目根目录运行 `python3 -m http.server 8080`，打开 [localhost:8080](http://localhost:8080)。
 
-完整功能由 Worker 和 D1 提供。使用 Node.js 22.13 或更新版本运行 `npm ci`、`npm test` 和 `npm run build`。构建产物位于 `dist/server/index.js`。部署时需要 `DB` 数据库绑定并应用 `drizzle/` 下的迁移。发布站点的配置位于 `.openai/hosting.json`。
+使用 Node.js 22.13 或更新版本依次运行 `npm ci`、`npm test`、`npm run build` 和 `npm start`，可在本地试玩完整功能。账号和每日挑战保存在 `.local/cougeshi.sqlite`。
+
+## 自有服务器部署
+
+使用 HTTPS 域名和反向代理，将请求转发到同一台机器上的 Node 服务。构建完成后，以 `PUBLIC_ORIGIN=https://游戏域名 DATABASE_PATH=/持久化目录/cougeshi.sqlite PORT=8080 npm start` 启动。服务默认只监听 `127.0.0.1`。若反向代理重写 `X-Real-IP`，设置 `TRUST_PROXY=1` 可按访客地址限制登录和注册请求。数据库迁移会在启动时自动应用。切换已有线上站点前，先导入原有账号、棋盘与对局数据。
+
+使用 Worker 托管时，构建产物位于 `dist/server/index.js`，需要 `DB` 数据库绑定并应用 `drizzle/` 下的迁移。原托管配置位于 `.openai/hosting.json`。
 
 ## 上游与许可
 

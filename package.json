@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "start": "node server/node.mjs",
     "test": "node tests/engine.test.mjs && node --test tests/daily.test.mjs"
   },
   "dependencies": {

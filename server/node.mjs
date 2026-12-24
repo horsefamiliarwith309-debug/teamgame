@@ -1,0 +1,70 @@
+import { mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { isIP } from 'node:net';
+import { dirname, resolve } from 'node:path';
+import app from '../dist/server/index.js';
+import { openDatabase } from './sqlite.mjs';
+
+const host = process.env.HOST || '127.0.0.1';
+const port = Number(process.env.PORT || 8080);
+const origin = new URL(process.env.PUBLIC_ORIGIN || `http://localhost:${port}`);
+const trustProxy = process.env.TRUST_PROXY === '1';
+const dbPath = resolve(process.env.DATABASE_PATH || '.local/cougeshi.sqlite');
+const maxBodyBytes = 4096;
+
+if (!['http:', 'https:'].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
+  throw new Error('PUBLIC_ORIGIN must be an HTTP(S) origin without a path.');
+}
+if (origin.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(origin.hostname)) {
+  throw new Error('A public deployment requires an HTTPS PUBLIC_ORIGIN.');
+}
+mkdirSync(dirname(dbPath), { recursive: true, mode: 0o700 });
+const DB = openDatabase(dbPath);
+
+function reject(res, status, error) {
+  return res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+    .end(JSON.stringify({ error }));
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const target = new URL(`${origin.origin}${req.url}`);
+    if (!req.url.startsWith('/') || target.origin !== origin.origin) {
+      return reject(res, 400, '请求地址无效。');
+    }
+    const headers = new Headers(req.headers);
+    const remote = req.socket.remoteAddress;
+    const proxyIp = headers.get('x-real-ip');
+    const ip = trustProxy && ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)
+      && proxyIp && isIP(proxyIp) ? proxyIp : remote;
+    headers.delete('cf-connecting-ip');
+    if (ip) headers.set('cf-connecting-ip', ip);
+
+    const method = req.method;
+    let body;
+    if (method !== 'GET' && method !== 'HEAD') {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        size += chunk.length;
+        if (size > maxBodyBytes) {
+          reject(res, 413, '请求过大。');
+          req.resume();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      body = Buffer.concat(chunks);
+    }
+    const response = await app.fetch(new Request(target, { method, headers, body }), { DB });
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  } catch {
+    if (!res.headersSent) reject(res, 500, '服务器暂时无法处理请求。');
+    else res.destroy();
+  }
+});
+server.listen(port, host, () => console.log(`凑个十 ${origin.origin} · ${host}:${port}`));
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => server.close(() => DB.close()));
+}
