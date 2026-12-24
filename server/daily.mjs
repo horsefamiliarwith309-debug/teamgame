@@ -6,6 +6,7 @@ const ROUND_MS = ROUND_SECONDS * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
 const BOARD_SIZE = BOARD_ROWS * BOARD_COLUMNS;
+const RANK_ORDER = 'score DESC, elapsedMs ASC, started_at ASC, user_id ASC';
 
 export function beijingDay(now) {
   return new Date(now + BEIJING_OFFSET).toISOString().slice(0, 10);
@@ -56,20 +57,70 @@ async function getDayBoard(db, day) {
 }
 
 async function getDaily(db, day, account, now) {
-  const [attempt, leaderboard] = await Promise.all([
+  const [attempt, ranks] = await Promise.all([
     account ? getAttempt(db, day, account.id) : null,
     db.prepare(`
-      SELECT nickname, avatar, score, COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
-      FROM daily_attempts WHERE day = ? AND (finished_at IS NOT NULL OR expires_at <= ?)
-      ORDER BY score DESC, elapsedMs ASC, started_at ASC, user_id ASC LIMIT 50
-    `).bind(day, now).all()
+      WITH results AS (
+        SELECT user_id, nickname, avatar, score, started_at,
+          COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
+        FROM daily_attempts WHERE day = ? AND (finished_at IS NOT NULL OR expires_at <= ?)
+      ), ranked AS (
+        SELECT nickname, avatar, score, elapsedMs, user_id,
+          ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}) AS rank,
+          COUNT(*) OVER () AS total
+        FROM results
+      )
+      SELECT nickname, avatar, score, elapsedMs, rank, total, user_id = ? AS isMe
+      FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
+    `).bind(day, now, account?.id ?? '').all()
   ]);
   return json({
     day,
     nextAt: Date.parse(`${day}T00:00:00+08:00`) + DAY_MS,
     account: account ? { username: account.username, avatar: account.avatar } : null,
     attempt: attemptView(attempt, now),
-    leaderboard: leaderboard.results
+    leaderboard: ranks.results.filter(row => row.rank <= 50),
+    myRank: ranks.results.find(row => row.isMe) ?? null,
+    rankedCount: ranks.results[0]?.total ?? 0
+  });
+}
+
+async function getHonors(db, day, now) {
+  const { results } = await db.prepare(`
+    WITH eligible AS (
+      SELECT day, user_id, nickname, avatar, score, started_at,
+        COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
+      FROM daily_attempts AS attempt
+      WHERE day < ? AND score > 0 AND NOT EXISTS (
+        SELECT 1 FROM daily_attempts AS active
+        WHERE active.day = attempt.day AND active.finished_at IS NULL AND active.expires_at > ?
+      )
+    ), ranked AS (
+      SELECT *, ROW_NUMBER() OVER (PARTITION BY day ORDER BY ${RANK_ORDER}) AS rank,
+        COUNT(*) OVER (PARTITION BY day) AS entrants
+      FROM eligible
+    ), awards AS (
+      SELECT user_id, day, nickname, avatar,
+        CASE WHEN rank = 1 THEN 'crowns' ELSE 'tails' END AS category
+      FROM ranked WHERE entrants >= 2 AND (rank = 1 OR rank = entrants)
+      UNION ALL
+      SELECT user_id, day, nickname, avatar, 'regulars' FROM eligible
+    ), totals AS (
+      SELECT category, nickname, avatar,
+        COUNT(*) OVER (PARTITION BY category, user_id) AS count,
+        ROW_NUMBER() OVER (PARTITION BY category, user_id ORDER BY day DESC) AS latest
+      FROM awards
+    ), places AS (
+      SELECT category, nickname, avatar, count,
+        ROW_NUMBER() OVER (PARTITION BY category ORDER BY count DESC, nickname ASC) AS rank
+      FROM totals WHERE latest = 1
+    )
+    SELECT category, nickname, avatar, count, rank FROM places WHERE rank <= 50 ORDER BY rank
+  `).bind(day, now).all();
+  return json({
+    crowns: results.filter(entry => entry.category === 'crowns'),
+    tails: results.filter(entry => entry.category === 'tails'),
+    regulars: results.filter(entry => entry.category === 'regulars')
   });
 }
 
@@ -124,6 +175,9 @@ export async function dailyApi(request, env) {
   const now = Date.now();
   const day = beijingDay(now);
   if (!env.DB) return json({ error: '每日挑战暂时无法连接。' }, 503);
+  if (request.method === 'GET' && url.pathname === '/api/daily/honors') {
+    return getHonors(env.DB, day, now);
+  }
   const account = await getAccount(request, env.DB);
   if (request.method === 'GET' && url.pathname === '/api/daily') {
     return getDaily(env.DB, day, account, now);

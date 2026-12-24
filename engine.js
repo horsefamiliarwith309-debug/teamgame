@@ -7,10 +7,10 @@ const ROUND_SECONDS = 90;
 const TARGET_SUM = 10;
 const DAILY_RESET_UTC_HOUR = 5;
 const GROUP_SIZE_WEIGHTS = {
-    2: 34,
-    3: 25,
-    4: 17,
-    5: 10,
+    2: 22,
+    3: 31,
+    4: 25,
+    5: 13,
     6: 6,
     7: 4,
     8: 2,
@@ -121,10 +121,6 @@ function findPlacementCandidates(active, rows, columns) {
                     if (seen.has(key))
                         continue;
                     seen.add(key);
-                    // A drag must start on a numbered corner of the selection.
-                    if (!active[minRow * columns + minColumn] && !active[minRow * columns + maxColumn] &&
-                        !active[maxRow * columns + minColumn] && !active[maxRow * columns + maxColumn])
-                        continue;
                     const area = (maxRow - minRow + 1) * (maxColumn - minColumn + 1);
                     const candidate = {
                         selection: {
@@ -197,8 +193,8 @@ function createSolvableBoard(randomOrSeed = Math.random, rows = BOARD_ROWS, colu
         throw new RangeError("A solvable board requires at least two cells");
     const minimumGroups = Math.ceil(cellCount / 10);
     const maximumGroups = Math.floor(cellCount / 2);
-    const preferredMinimum = Math.max(minimumGroups, Math.min(maximumGroups, Math.round(cellCount * 72 / 170)));
-    const preferredMaximum = Math.max(preferredMinimum, Math.min(maximumGroups, Math.round(cellCount * 82 / 170)));
+    const preferredMinimum = Math.max(minimumGroups, Math.min(maximumGroups, Math.round(cellCount * .375)));
+    const preferredMaximum = Math.max(preferredMinimum, Math.min(maximumGroups, Math.round(cellCount * .42)));
     for (let attempt = 0; attempt < 40; attempt++) {
         const groupCount = randomInteger(random, preferredMinimum, preferredMaximum);
         const groupSizes = createGroupSizes(cellCount, groupCount, random);
@@ -252,10 +248,8 @@ function findAvailableMove(board) {
             for (let bottom = top; bottom < rows; bottom++) {
                 for (let right = left; right < columns; right++) {
                     const selection = { top, right: right + 1, bottom: bottom + 1, left };
-                    const { apples, sum } = inspectSelection(board, selection);
-                    if (sum === TARGET_SUM && apples.some(apple =>
-                        (apple.row === top || apple.row === bottom) &&
-                        (apple.column === left || apple.column === right)))
+                    const { sum } = inspectSelection(board, selection);
+                    if (sum === TARGET_SUM)
                         return selection;
                     if (sum > TARGET_SUM)
                         break;

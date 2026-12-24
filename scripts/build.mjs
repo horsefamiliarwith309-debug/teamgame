@@ -15,10 +15,12 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+  '/assets/lobby.jpg': ['assets/lobby.jpg', 'image/jpeg', true],
+  '/assets/clear.m4a': ['assets/clear.m4a', 'audio/mp4', true],
   '/LICENSE': ['LICENSE', 'text/plain; charset=utf-8']
 };
-const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type]]) =>
-  [path, { body: await readFile(new URL(file, project), 'utf8'), type }]
+const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type, binary = false]]) =>
+  [path, { body: await readFile(new URL(file, project), binary ? 'base64' : 'utf8'), type, binary }]
 )));
 
 const entry = `import { dailyApi } from './server/daily.mjs';
@@ -35,7 +37,8 @@ export default { async fetch(request, env) {
     const asset = Object.hasOwn(assets, path) ? assets[path] : null;
     if (!asset) return new Response(null, { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
-    return new Response(request.method === 'HEAD' ? null : asset.body, { headers: {
+    const body = asset.binary ? Uint8Array.from(atob(asset.body), byte => byte.charCodeAt(0)) : asset.body;
+    return new Response(request.method === 'HEAD' ? null : body, { headers: {
       'content-type': asset.type,
       'cache-control': 'no-cache',
       'referrer-policy': 'same-origin',

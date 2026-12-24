@@ -15,21 +15,19 @@ const {
 } = globalThis.FruitBoxEngine;
 
 for (let seed = 1; seed <= 50; seed++) {
-  const first = createSolvableBoard(seed);
-  const second = createSolvableBoard(seed);
+  const first = createSolvableBoard(seed * 7919);
+  const second = createSolvableBoard(seed * 7919);
   assert.deepEqual(first, second, `seed ${seed} must be deterministic`);
   assert.equal(first.board.length, BOARD_COLUMNS * BOARD_ROWS);
   assert.ok(first.board.every((apple) => apple.value >= 1 && apple.value <= 9));
+  assert.ok(first.solution.length >= 60 && first.solution.length <= 67);
+  assert.ok(first.solution.some(step => step.cellIds.length >= 4));
 
   let board = first.board;
   let cleared = 0;
   for (const step of first.solution) {
     const inspected = inspectSelection(board, step.selection);
     assert.equal(inspected.sum, TARGET_SUM, `seed ${seed} contains an invalid solution step`);
-    const { top, bottom, left, right } = step.selection;
-    assert.ok(inspected.apples.some(({ row, column }) =>
-      (row === top || row === bottom - 1) && (column === left || column === right - 1)),
-    `seed ${seed} requires starting a drag on an empty cell`);
     const result = clearSelection(board, step.selection);
     assert.ok(result.cleared > 0);
     board = result.board;
@@ -48,6 +46,6 @@ const cornerlessMove = [
   { row: 1, column: 2, value: 3 },
   { row: 2, column: 1, value: 4 }
 ].map(apple => ({ ...apple, active: true }));
-assert.equal(findAvailableMove(cornerlessMove), null);
+assert.deepEqual(findAvailableMove(cornerlessMove), { top: 0, right: 3, bottom: 3, left: 0 });
 
 console.log("Fruit Box engine: 50 deterministic boards verified.");

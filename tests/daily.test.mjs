@@ -100,6 +100,8 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(finished.leaderboard[0].avatar, '🐼');
   assert.equal(finished.leaderboard[0].score, saved.score);
   assert.equal(finished.leaderboard[0].elapsedMs, 1000);
+  assert.equal(finished.myRank.rank, 1);
+  assert.equal(finished.rankedCount, 2);
   assert.equal((await (await api('/start', sameAlice, start)).json()).attempt.status, 'finished');
   assert.equal((await (await api('/move', alice, { ...move, revision: 1 })).json()).accepted, false);
 
@@ -109,6 +111,53 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(next.attempt, null);
   assert.deepEqual(next.leaderboard, []);
   assert.equal((await api('/start', alice, start)).status, 409);
+  const honors = await (await api('/honors', null)).json();
+  assert.deepEqual(honors.crowns, []);
+  assert.deepEqual(honors.tails, []);
+  assert.equal(honors.regulars[0].nickname, '玩家一');
+});
+
+test('honors aggregate settled days and daily rank includes players below the top 50', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  t.mock.method(Date, 'now', () => dailyTime);
+  const session = await account(env, '我的账号');
+  const me = env.sqlite.prepare('SELECT id FROM accounts').get().id;
+  const query = env.sqlite.prepare(`
+    INSERT INTO daily_attempts
+      (day, user_id, nickname, avatar, board, score, started_at, expires_at, last_score_at)
+    VALUES (?, ?, ?, '🐱', ?, ?, ?, ?, ?)
+  `);
+  const board = '1'.repeat(160);
+  const write = (day, player, score, elapsed = 60_000, expires = null) => {
+    const start = Date.parse(day + 'T12:00:00+08:00');
+    env.sqlite.prepare('INSERT OR IGNORE INTO daily_boards VALUES (?, ?)').run(day, board);
+    query.run(day, player === '我' ? me : player, player, board, score, start, expires ?? start + 90_000, start + elapsed);
+  };
+
+  write('2026-12-19', '甲', 20);
+  write('2026-12-19', '乙', 10);
+  write('2026-12-19', '丙', 0);
+  write('2026-12-20', '甲', 18, 40_000);
+  write('2026-12-20', '乙', 18, 50_000);
+  write('2026-12-21', '丙', 50);
+  write('2026-12-23', '丙', 50);
+  write('2026-12-23', '丁', 70, 60_000, dailyTime + 1000);
+  const previous = dailyTime - 2_000;
+  for (let i = 1; i <= 50; i++) write('2026-12-24', `玩家${i}`, i + 1, 1000, previous);
+  write('2026-12-24', '我', 1, 2000, previous);
+
+  const api = (path, cookie) => dailyApi(request(`/api/daily${path}`, cookie), env).then(response => response.json());
+  const daily = await api('', session);
+  assert.equal(daily.leaderboard.length, 50);
+  assert.equal(daily.rankedCount, 51);
+  assert.equal(daily.myRank.rank, 51);
+  assert.equal(daily.myRank.nickname, '我');
+  assert.equal(Object.hasOwn(daily.myRank, 'user_id'), false);
+  const { crowns, tails, regulars } = await api('/honors');
+  assert.deepEqual(crowns.map(entry => [entry.nickname, entry.count]), [['甲', 2]]);
+  assert.deepEqual(tails.map(entry => [entry.nickname, entry.count]), [['乙', 2]]);
+  assert.deepEqual(regulars.map(entry => [entry.nickname, entry.count]), [['乙', 2], ['甲', 2], ['丙', 1]]);
 });
 
 test('account registration, case-insensitive login and session logout', async t => {
