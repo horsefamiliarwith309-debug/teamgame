@@ -11,38 +11,37 @@ function json(data, status = 200) {
 
 async function records(db, account, now) {
   const day = beijingDay(now);
-  const best = (condition, ...parameters) => db.prepare(`
-    SELECT accounts.username, accounts.avatar, practice_records.score
-    FROM practice_records JOIN accounts ON accounts.id = practice_records.user_id
-    WHERE excluded = 0 AND accounts.unranked = 0 ${condition}
-    ORDER BY practice_records.score DESC, recorded_at ASC, user_id ASC LIMIT 1
-  `).bind(...parameters).first();
-  const [ranks, historyPersonal, historyGlobal] = await Promise.all([
-    db.prepare(`
-      WITH ranked AS (
+  async function leaderboard(forDay) {
+    const { results } = await db.prepare(`
+      WITH scores AS (
+        SELECT user_id, score, recorded_at,
+          ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY score DESC, recorded_at) AS personal_rank
+        FROM practice_records
+        WHERE excluded = 0 AND (? IS NULL OR day = ?)
+      ), ranked AS (
         SELECT username, avatar, score, user_id,
           ROW_NUMBER() OVER (ORDER BY score DESC, recorded_at, user_id) AS rank,
           COUNT(*) OVER () AS total
-        FROM practice_records JOIN accounts ON accounts.id = practice_records.user_id
-        WHERE day = ? AND excluded = 0 AND accounts.unranked = 0
+        FROM scores JOIN accounts ON accounts.id = scores.user_id
+        WHERE personal_rank = 1 AND accounts.unranked = 0
       )
       SELECT username, avatar, score, rank, total, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
-    `).bind(day, account?.id ?? '').all(),
-    account ? best('AND user_id = ?', account.id) : null,
-    best('')
-  ]);
-  const myRank = ranks.results.find(row => row.isMe) ?? null;
-  const top = ranks.results[0];
+    `).bind(forDay, forDay, account?.id ?? '').all();
+    const myRank = results.find(row => row.isMe) ?? null;
+    const top = results[0];
+    return {
+      personal: myRank?.score ?? 0,
+      global: top ? { username: top.username, avatar: top.avatar, score: top.score } : null,
+      myRank, total: top?.total ?? 0, leaderboard: results.filter(row => row.rank <= 50)
+    };
+  }
+  const [today, history] = await Promise.all([leaderboard(day), leaderboard(null)]);
   return {
     day,
     account: account ? { username: account.username, avatar: account.avatar } : null,
-    today: {
-      personal: myRank?.score ?? 0,
-      global: top ? { username: top.username, avatar: top.avatar, score: top.score } : null,
-      myRank, total: top?.total ?? 0, leaderboard: ranks.results.filter(row => row.rank <= 50)
-    },
-    history: { personal: historyPersonal?.score ?? 0, global: historyGlobal }
+    today,
+    history
   };
 }
 

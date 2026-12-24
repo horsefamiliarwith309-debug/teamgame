@@ -269,6 +269,15 @@ test('practice records replay moves, keep best scores, and roll over the daily r
   assert.equal(next.today.global, null);
   assert.equal(next.today.personal, 0);
   assert.equal(next.history.personal, score(3));
+  const another = await (await api('/start', alice, { seed })).json();
+  await api('/finish', alice, { id: another.id, moves: moves.slice(0, 1) });
+  const rival = await (await api('/start', bob, { seed })).json();
+  const result = await (await api('/finish', bob, { id: rival.id, moves: moves.slice(0, 2) })).json();
+  assert.equal(result.today.myRank.rank, 1);
+  assert.equal(result.history.myRank.rank, 2);
+  assert.deepEqual(result.history.leaderboard.map(row => [row.username, row.score]), [
+    ['练习一号', score(3)], ['练习二号', score(2)]
+  ]);
 });
 
 test('only assigned admins can edit players and reversibly exclude scores across boards', async t => {

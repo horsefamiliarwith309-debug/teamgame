@@ -491,18 +491,45 @@ function renderPracticeRecords(container) {
     if (today?.myRank) container.append(rankText("p", "rank-goal", `今日练习最佳 · 第 ${today.myRank.rank} 名`));
     return;
   }
+  renderPracticeBoard(today, data?.history);
+}
+
+function renderPracticeBoard(today, history) {
+  const switcher = document.createElement("div");
+  switcher.className = "rank-switcher practice-switcher";
+  switcher.setAttribute("role", "group");
+  switcher.setAttribute("aria-label", "练习排行");
+  const info = rankText("p", "rank-goal", "");
+  info.setAttribute("aria-live", "polite");
   const list = document.createElement("ol");
   list.className = "rank-list practice-ranks";
-  const title = today?.myRank ? `今日练习榜 · 我排第 ${today.myRank.rank} 名` : "今日练习榜";
-  container.append(rankText("h3", "", title), list);
-  if (!today?.total) {
-    list.append(rankText("li", "", today ? "今天还没有人上榜" : "排行暂不可用"));
-    return;
+  function selectBoard(button, board) {
+    for (const option of switcher.children) option.setAttribute("aria-pressed", String(option === button));
+    const labels = [];
+    if (board?.myRank) labels.push(`我排第 ${board.myRank.rank} 名`);
+    if (board?.total > 50) labels.push(`展示前 50 名 · 共 ${board.total} 人`);
+    info.textContent = labels.join(" · ");
+    info.hidden = !labels.length;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    if (!board?.leaderboard) {
+      list.append(rankText("li", "", "排行暂不可用"));
+    } else if (!board.total) {
+      list.append(rankText("li", "", "暂无上榜成绩"));
+    } else {
+      for (const entry of board.leaderboard) {
+        list.append(rankEntry({ ...entry, nickname: entry.username }, false, true));
+      }
+    }
   }
-  for (const entry of today.leaderboard) {
-    list.append(rankEntry({ ...entry, nickname: entry.username }, false, true));
+  for (const [label, board] of [["今日榜", today], ["历史总榜", history]]) {
+    const button = rankText("button", "", label);
+    button.type = "button";
+    button.addEventListener("click", () => selectBoard(button, board));
+    switcher.append(button);
   }
-  if (today.total > 50) container.append(rankText("p", "", `展示前 50 名 · 共 ${today.total} 人`));
+  practiceRecordsContent.append(switcher, info, list);
+  selectBoard(switcher.firstElementChild, today);
 }
 
 async function openPracticeRecords() {

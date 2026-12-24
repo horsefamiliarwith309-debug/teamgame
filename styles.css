@@ -368,3 +368,4 @@ a { color: inherit; }
 }
 .rank-goal { margin-top: 8px; color: #07569e; text-align: center; font-weight: 800; }
 .practice-ranks { max-height: 32dvh; overflow-y: auto; padding: 0; list-style: none; }
+.practice-switcher { margin-top: 14px; grid-template-columns: 1fr 1fr; }
