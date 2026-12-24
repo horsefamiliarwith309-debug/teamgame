@@ -2,7 +2,9 @@
 
 手机竖屏合十消除游戏。拖动框选 10 列 × 16 行棋盘里的数字，合计为 10 时松开即可消除。每消除一格得一分，每局 120 秒。
 
-[在线试玩](https://cougeshi-teamgame.actualcookie65.chatgpt.site/)
+[在线试玩](https://teamgame-production.up.railway.app/)
+
+Railway 新站使用独立的账号和排行榜。原有账号与成绩保留在 [旧站](https://cougeshi-teamgame.actualcookie65.chatgpt.site/)。
 
 - **自由练习**免登录，每局生成一张可解棋盘，可以重开、暂停或提示。
 - **每日挑战**使用游戏自己的用户名和密码。北京时间零点更新棋盘，同一天开局的账号共享棋盘，且每个账号只有一局。刷新或换设备登录可以继续同一局，倒计时不会暂停。
