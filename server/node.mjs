@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
@@ -15,6 +16,7 @@ const trustProxy = process.env.TRUST_PROXY === '1';
 const dbPath = process.env.DATABASE_PATH
   ? resolve(process.env.DATABASE_PATH)
   : resolve(railwayVolume || '.local', 'cougeshi.sqlite');
+const verificationDir = resolve(dirname(dbPath), 'wechat-verification');
 const maxBodyBytes = 4096;
 
 if (railwayDomain && !railwayVolume && !process.env.DATABASE_PATH) {
@@ -40,6 +42,22 @@ const server = createServer(async (req, res) => {
     if (!req.url.startsWith('/') || target.origin !== origin.origin) {
       return reject(res, 400, '请求地址无效。');
     }
+    const method = req.method;
+    // WeChat checks a root-level URL. Only serve dedicated proof files from the volume.
+    if ((method === 'GET' || method === 'HEAD') && /^\/[0-9a-f]{32}\.txt$/.test(target.pathname)) {
+      const proof = await readFile(resolve(verificationDir, target.pathname.slice(1)), 'utf8').catch(error => {
+        if (error.code !== 'ENOENT') throw error;
+        return '';
+      });
+      if (/^[0-9a-f]{40}$/.test(proof) && proof.length === 40) {
+        return res.writeHead(200, {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-length': proof.length,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff'
+        }).end(method === 'HEAD' ? undefined : proof);
+      }
+    }
     const headers = new Headers(req.headers);
     const remote = req.socket.remoteAddress;
     const proxyIp = headers.get('x-real-ip');
@@ -48,7 +66,6 @@ const server = createServer(async (req, res) => {
     headers.delete('cf-connecting-ip');
     if (ip) headers.set('cf-connecting-ip', ip);
 
-    const method = req.method;
     let body;
     if (method !== 'GET' && method !== 'HEAD') {
       const chunks = [];
