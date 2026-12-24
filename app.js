@@ -58,6 +58,8 @@ const dailyDate = document.querySelector("#daily-date");
 const dailyStatus = document.querySelector("#daily-status");
 const dailyCountdown = document.querySelector("#daily-countdown");
 const dailyNext = document.querySelector("#daily-next");
+const dailyRoundPicker = document.querySelector("#daily-round-picker");
+const dailyRoundSelect = document.querySelector("#daily-round-select");
 const accountForm = document.querySelector("#account-form");
 const usernameInput = document.querySelector("#username");
 const passwordInput = document.querySelector("#password");
@@ -591,7 +593,8 @@ function rankEntry(entry, onPodium) {
 function renderRanks(error) {
   const daily = rankBoard === "today";
   const entries = (daily ? dailyData?.leaderboard : honors?.[rankBoard]) ?? [];
-  rankTitle.textContent = { today: "本轮排行", crowns: "累计夺冠王", tails: "累计吊车尾", regulars: "累计出勤王" }[rankBoard];
+  const roundHeading = selectedPastRound() ? "往期排行" : "本轮排行";
+  rankTitle.textContent = { today: roundHeading, crowns: "累计夺冠王", tails: "累计吊车尾", regulars: "累计出勤王" }[rankBoard];
   rankMeta.textContent = daily
     ? dailyData ? `${dailyData.rankedCount} 人完赛` : ""
     : rankBoard === "regulars" ? "已结算的得分天数" : "按场结算 · 至少 2 人得分";
@@ -628,27 +631,47 @@ async function showRank(board) {
   }
 }
 
+function selectedPastRound() {
+  if (dailyData && dailyData.roundId !== dailyData.currentRoundId) return dailyData.roundId;
+  return undefined;
+}
+
+function roundLabel(roundId, reset) {
+  const [day, hour] = roundId.split("T");
+  const name = reset ? "重置前" : { "00": "上午场", "12": "下午场" }[hour] ?? "整日场";
+  return `${day} · ${name}`;
+}
+
 function renderDailyPanel(data) {
-  const { day, account, attempt, myRank } = data;
-  dailyDate.textContent = `${day} · ${data.roundId.endsWith("T12") ? "下午场" : "上午场"}`;
+  const { day, account, attempt, myRank, roundId, currentRoundId, pastRounds } = data;
+  const past = pastRounds.find(round => round.roundId === roundId);
+  dailyRoundPicker.hidden = !pastRounds.length;
+  dailyRoundSelect.replaceChildren(
+    new Option(`本轮 · ${roundLabel(currentRoundId)}`, currentRoundId),
+    ...pastRounds.map(round => new Option(roundLabel(round.roundId, round.reset), round.roundId))
+  );
+  dailyRoundSelect.value = roundId;
+  dailyDate.textContent = roundLabel(roundId, past?.reset);
   dailyDate.dateTime = day;
   accountForm.hidden = Boolean(account);
   dailyAccount.hidden = false;
   accountLogout.hidden = !account;
-  dailyStart.hidden = !account || Boolean(attempt);
-  dailyResume.hidden = attempt?.status !== "playing";
+  dailyStart.hidden = Boolean(past) || !account || Boolean(attempt);
+  dailyResume.hidden = attempt?.status !== "playing" || roundId.length === 10;
   dailySummary.hidden = attempt?.status !== "finished";
-  dailyNext.hidden = data.roundId === data.currentRoundId;
+  dailyNext.hidden = !past;
   if (!dailySummary.hidden) {
-    dailyStatus.textContent = myRank ? "成绩已计入本轮排行" : "本轮已完赛";
+    dailyStatus.textContent = past ? "往期战绩" : myRank ? "成绩已计入本轮排行" : "本轮已完赛";
     dailyResultTitle.textContent = attempt.score === TOTAL_APPLES ? "全部清除！" : "本局结算";
     renderSummary(dailySummaryContent, {
       score: attempt.score, clears: attempt.revision, playedMs: attempt.playedMs ?? attempt.durationMs,
-      metric: ["本轮名次", myRank ? `第 ${myRank.rank} 名` : "更新中"],
-      highlight: myRank?.rank === 1 ? "🏆 暂居榜首" : ""
+      metric: [past ? "往期名次" : "本轮名次", myRank ? `第 ${myRank.rank} 名` : past ? "未上榜" : "更新中"],
+      highlight: myRank?.rank === 1 ? past ? "🏆 第 1 名" : "🏆 暂居榜首" : ""
     });
   } else if (attempt) {
     dailyStatus.textContent = "本局进行中，倒计时仍在继续。";
+  } else if (past) {
+    dailyStatus.textContent = account ? "你未参加这场挑战" : "登录后可查看自己的往期成绩";
   } else if (account) {
     dailyStatus.textContent = `${account.avatar} ${account.username} · 本轮可挑战一次，开局后计时 ${ROUND_SECONDS} 秒。`;
   } else {
@@ -660,13 +683,13 @@ function renderDailyPanel(data) {
 
 function updateDailyCountdown() {
   const data = dailyData;
-  if (status !== "daily-menu" || !data) return;
+  if (status !== "daily-menu" || !data || selectedPastRound()) return;
   const left = Math.ceil((data.nextAt - Date.now() - dailyClockOffset) / 1000);
   if (left <= 0) {
     openDaily();
     return;
   }
-  dailyCountdown.hidden = data.attempt?.status !== "finished" || data.roundId !== data.currentRoundId;
+  dailyCountdown.hidden = data.attempt?.status !== "finished";
   if (dailyCountdown.hidden) return;
   const clock = [Math.floor(left / 3600), Math.floor(left % 3600 / 60), left % 60]
     .map(value => String(value).padStart(2, "0")).join(":");
@@ -683,11 +706,14 @@ async function openDaily({ roundId } = {}) {
   dailySave = null;
   dailyData = honors = honorsRequest = null;
   setStatus("daily-menu");
-  history.replaceState(null, "", "?daily=1");
+  const params = new URLSearchParams({ daily: "1" });
+  if (roundId) params.set("round", roundId);
+  history.replaceState(null, "", `?${params}`);
   const requestId = ++panelRequest;
   dailyStatus.textContent = "正在加载今日挑战…";
   dailyAccount.hidden = dailySummary.hidden = true;
   dailyCountdown.hidden = true;
+  dailyRoundSelect.disabled = true;
   dailyRefresh.disabled = true;
   showRank(rankBoard);
   try {
@@ -695,6 +721,7 @@ async function openDaily({ roundId } = {}) {
     const data = await apiRequest(`/api/daily${query}`);
     if (requestId !== panelRequest) return;
     dailyData = data;
+    if (!selectedPastRound()) history.replaceState(null, "", "?daily=1");
     dailyClockOffset = data.serverNow - Date.now();
     renderDailyPanel(data);
     if (fromRound && !dailySummary.hidden) dailyResultTitle.focus();
@@ -704,7 +731,7 @@ async function openDaily({ roundId } = {}) {
     dailyDate.textContent = "";
     if (rankBoard === "today") renderRanks("排行榜暂不可用");
   } finally {
-    if (requestId === panelRequest) dailyRefresh.disabled = false;
+    if (requestId === panelRequest) dailyRefresh.disabled = dailyRoundSelect.disabled = false;
   }
 }
 
@@ -864,18 +891,24 @@ document.querySelector("#practice-records-back").addEventListener("click", goHom
 practiceRecordsLogin.addEventListener("click", () => openDaily());
 practiceSaveRetry.addEventListener("click", () => syncPracticeResult(practiceRun));
 dailyEntry.addEventListener("click", () => { prepareSound(); openDaily(); });
-dailyRefresh.addEventListener("click", openDaily);
+dailyRefresh.addEventListener("click", () => openDaily({ roundId: new URLSearchParams(location.search).get("round") }));
+dailyRoundSelect.addEventListener("change", () => {
+  rankBoard = "today";
+  openDaily({ roundId: dailyRoundSelect.value });
+});
 dailyNext.addEventListener("click", openDaily);
 rankButtons.forEach(button => button.addEventListener("click", () => showRank(button.dataset.board)));
 dailyResume.addEventListener("click", async () => {
   prepareSound();
   const requestId = ++panelRequest;
   dailyResume.disabled = true;
+  const roundId = selectedPastRound();
   try {
-    const { attempt } = await apiRequest("/api/daily");
+    const query = roundId ? `?round=${encodeURIComponent(roundId)}` : "";
+    const { attempt } = await apiRequest(`/api/daily${query}`);
     if (requestId !== panelRequest) return;
     if (attempt?.status === "playing") playDaily(attempt);
-    else openDaily();
+    else openDaily({ roundId });
   } catch {
     if (requestId === panelRequest) dailyStatus.textContent = "暂时无法继续本局，请重试。";
   } finally { dailyResume.disabled = false; }
@@ -901,7 +934,7 @@ accountForm.addEventListener("submit", async (event) => {
     passwordInput.value = "";
     practiceRecords = null;
     loadPracticeRecords();
-    if (requestId === panelRequest) openDaily();
+    if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
   } catch (error) {
     if (requestId === panelRequest) dailyStatus.textContent = error.name === "AbortError" ? "连接超时，请重试。" : error.message;
   } finally { accountSubmit.disabled = accountToggle.disabled = false; }
@@ -913,7 +946,7 @@ accountLogout.addEventListener("click", async () => {
     await apiRequest("/api/account/logout", {});
     practiceRecords = null;
     loadPracticeRecords();
-    if (requestId === panelRequest) openDaily();
+    if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
   } catch {
     if (requestId === panelRequest) dailyStatus.textContent = "暂时无法退出，请重试。";
   } finally { accountLogout.disabled = false; }
@@ -991,4 +1024,5 @@ loadPracticeRecords();
 renderSoundSetting();
 renderTimer();
 setStatus("intro");
-if (new URLSearchParams(location.search).has("daily")) openDaily();
+const initialPage = new URLSearchParams(location.search);
+if (initialPage.has("daily")) openDaily({ roundId: initialPage.get("round") });

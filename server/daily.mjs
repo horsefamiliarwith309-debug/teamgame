@@ -69,7 +69,15 @@ async function getDayBoard(db, day) {
   return (await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(day).first()).board;
 }
 
-async function getDaily(db, window, account, now, roundId) {
+async function getDaily(db, window, account, now, requested) {
+  const historical = await db.prepare(`
+    SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
+    FROM daily_boards AS board
+    LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
+    WHERE board.day < ? AND EXISTS (SELECT 1 FROM daily_attempts AS attempt WHERE attempt.day = board.day)
+    ORDER BY board.day DESC
+  `).bind(window.roundId).all();
+  const roundId = historical.results.some(round => round.roundId === requested) ? requested : window.roundId;
   const [attempt, ranks] = await Promise.all([
     account ? getAttempt(db, roundId, account.id) : null,
     db.prepare(`
@@ -91,6 +99,7 @@ async function getDaily(db, window, account, now, roundId) {
     day: roundId.slice(0, 10),
     roundId,
     currentRoundId: window.roundId,
+    pastRounds: historical.results,
     nextAt: window.nextAt,
     serverNow: now,
     account: account ? { username: account.username, avatar: account.avatar } : null,
@@ -107,8 +116,7 @@ async function getHonors(db, window, now) {
       SELECT day, user_id, nickname, avatar, score, started_at,
         COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
       FROM daily_attempts AS attempt
-      WHERE (day < ? OR (length(day) > 10 AND day < ?)) AND score > 0
-      AND day NOT IN (SELECT round_id FROM daily_reset_archive)
+      WHERE day < ? AND score > 0
       AND NOT EXISTS (
         SELECT 1 FROM daily_attempts AS active
         WHERE active.day = attempt.day AND active.finished_at IS NULL AND active.expires_at > ?
@@ -138,7 +146,7 @@ async function getHonors(db, window, now) {
       FROM totals WHERE latest = 1
     )
     SELECT category, nickname, avatar, count, rank FROM places WHERE rank <= 50 ORDER BY rank
-  `).bind(window.day, window.roundId, now).all();
+  `).bind(window.roundId, now).all();
   return json({
     crowns: results.filter(entry => entry.category === 'crowns'),
     tails: results.filter(entry => entry.category === 'tails'),
@@ -202,9 +210,7 @@ export async function dailyApi(request, env) {
   }
   const account = await getAccount(request, env.DB);
   if (request.method === 'GET' && url.pathname === '/api/daily') {
-    const previous = dailyWindow(window.nextAt - ROUND_WINDOW_MS - 1).roundId;
-    const requested = url.searchParams.get('round');
-    return getDaily(env.DB, window, account, now, requested === previous ? previous : window.roundId);
+    return getDaily(env.DB, window, account, now, url.searchParams.get('round'));
   }
   if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);

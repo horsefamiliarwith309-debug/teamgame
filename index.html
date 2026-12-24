@@ -4,9 +4,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#dff3ff">
+    <meta name="color-scheme" content="only light">
+    <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=15">
+    <link rel="stylesheet" href="styles.css?v=16">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -76,6 +78,10 @@
           <p class="daily-countdown" id="daily-countdown" hidden>下一场还有 <strong></strong></p>
         </div>
         <div class="daily-body">
+          <div class="daily-round-picker" id="daily-round-picker" hidden>
+            <label for="daily-round-select">查看轮次</label>
+            <select id="daily-round-select"></select>
+          </div>
           <section class="daily-summary" id="daily-summary" aria-labelledby="daily-result-title" hidden>
             <h3 id="daily-result-title" tabindex="-1">本局结算</h3>
             <div id="daily-summary-content"></div>
@@ -147,6 +153,6 @@
       <dl class="summary-stats"></dl>
     </template>
     <script src="engine.js?v=11"></script>
-    <script src="app.js?v=12"></script>
+    <script src="app.js?v=13"></script>
   </body>
 </html>

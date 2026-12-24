@@ -152,7 +152,8 @@ test('honors aggregate settled days and daily rank includes players below the to
   const board = '1'.repeat(160);
   const write = (day, player, score, elapsed = 60_000, expires = null) => {
     const [date, hour = '12'] = day.split('T');
-    const start = Date.parse(`${date}T${hour}:00:00+08:00`);
+    const scheduledStart = Date.parse(`${date}T${hour}:00:00+08:00`);
+    const start = expires === null ? scheduledStart : Math.min(scheduledStart, expires - 90_000);
     env.sqlite.prepare('INSERT OR IGNORE INTO daily_boards VALUES (?, ?)').run(day, board);
     query.run(day, player === '我' ? me : player, player, board, score, start, expires ?? start + 90_000, start + elapsed);
   };
@@ -170,6 +171,7 @@ test('honors aggregate settled days and daily rank includes players below the to
   write('2026-12-24T00', '我', 1, 2000, previous);
   write('2026-12-24', '重置前', 160, 1000, previous);
   write('2026-12-24', '重置前二', 159, 1000, previous);
+  write('2026-12-24', '我', 33, 1000, previous);
   env.sqlite.prepare('INSERT INTO daily_reset_archive VALUES (?)').run('2026-12-24');
 
   const api = (path, cookie) => dailyApi(request(`/api/daily${path}`, cookie), env).then(response => response.json());
@@ -179,14 +181,25 @@ test('honors aggregate settled days and daily rank includes players below the to
   assert.equal(daily.myRank.rank, 51);
   assert.equal(daily.myRank.nickname, '我');
   assert.equal(Object.hasOwn(daily.myRank, 'user_id'), false);
+  assert.deepEqual(daily.pastRounds[0], { roundId: '2026-12-24', reset: 1 });
+  const archived = await api('?round=2026-12-24', session);
+  assert.equal(archived.currentRoundId, '2026-12-24T00');
+  assert.equal(archived.rankedCount, 3);
+  assert.equal(archived.myRank.rank, 3);
+  assert.equal(archived.myRank.score, 33);
+  assert.equal(archived.leaderboard[0].nickname, '重置前');
+  const old = await api('?round=2026-12-19', session);
+  assert.equal(old.leaderboard[0].nickname, '甲');
   const { crowns, tails, regulars } = await api('/honors');
-  assert.deepEqual(crowns.map(entry => [entry.nickname, entry.count]), [['甲', 2]]);
-  assert.deepEqual(tails.map(entry => [entry.nickname, entry.count]), [['乙', 2]]);
-  assert.deepEqual(regulars.map(entry => [entry.nickname, entry.count]), [['乙', 2], ['甲', 2], ['丙', 1]]);
+  assert.deepEqual(crowns.map(entry => [entry.nickname, entry.count]), [['甲', 2], ['重置前', 1]]);
+  assert.deepEqual(tails.map(entry => [entry.nickname, entry.count]), [['乙', 2], ['我', 1]]);
+  assert.equal(regulars.find(entry => entry.nickname === '丙').count, 1);
+  assert.equal(regulars.find(entry => entry.nickname === '重置前').count, 1);
   t.mock.method(Date, 'now', () => Date.parse('2026-12-25T00:00:00+08:00'));
   const persisted = await api('/honors');
-  assert.ok(!persisted.crowns.some(entry => entry.nickname === '重置前'));
-  assert.equal(env.sqlite.prepare("SELECT COUNT(*) AS n FROM daily_attempts WHERE day = '2026-12-24'").get().n, 2);
+  assert.equal(persisted.crowns.find(entry => entry.nickname === '重置前').count, 1);
+  assert.equal(persisted.regulars.find(entry => entry.nickname === '我').count, 1);
+  assert.equal(env.sqlite.prepare("SELECT COUNT(*) AS n FROM daily_attempts WHERE day = '2026-12-24'").get().n, 3);
 });
 
 test('account registration, case-insensitive login and session logout', async t => {

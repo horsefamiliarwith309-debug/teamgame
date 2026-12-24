@@ -1,4 +1,5 @@
 :root {
+  color-scheme: only light;
   --ink: #133855;
   --cream: #fffef3;
   --gold: #fbc82b;
@@ -248,6 +249,9 @@ a { color: inherit; }
 .daily-countdown strong { border-radius: 7px; background: #fff7d8; padding: 3px 8px; font-variant-numeric: tabular-nums; }
 #daily-next { margin-top: 9px; }
 .daily-body { padding: 0 13px 16px; }
+.daily-round-picker { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; padding: 7px 9px; border: 1px solid #a5cde5; border-radius: 10px; background: #f2faff; }
+.daily-round-picker label { white-space: nowrap; }
+.daily-round-picker select { min-width: 0; }
 .daily-account { padding: 10px; margin-bottom: 13px; border: 1px solid #a3cce5; border-radius: 12px; background: #f2fbff; }
 .daily-account form { display: grid; gap: 5px; }
 .avatar-field { display: grid; gap: 5px; }
