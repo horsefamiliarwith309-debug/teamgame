@@ -7,12 +7,17 @@ const {
   BOARD_COLUMNS,
   BOARD_ROWS,
   TARGET_SUM,
+  nextCombo,
   clearSelection,
   createSolvableBoard,
   findAvailableMove,
   inspectSelection,
   isInside
 } = globalThis.FruitBoxEngine;
+
+assert.equal(nextCombo(0, 0), 1);
+assert.equal(nextCombo(2, 3000), 3);
+assert.equal(nextCombo(3, 3001), 1);
 
 for (let seed = 1; seed <= 50; seed++) {
   const first = createSolvableBoard(seed * 7919);

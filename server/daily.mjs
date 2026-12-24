@@ -1,7 +1,7 @@
 import '../engine.js';
 import { getAccount } from './account.mjs';
 
-const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
+const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, nextCombo, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
 const ROUND_MS = ROUND_SECONDS * 1000;
 const ROUND_WINDOW_MS = 12 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
@@ -48,6 +48,9 @@ function attemptView(attempt, now) {
     avatar: attempt.avatar,
     score: attempt.score,
     revision: attempt.revision,
+    combo: attempt.combo,
+    maxCombo: attempt.max_combo,
+    sinceClearMs: attempt.last_score_at === null ? null : now - attempt.last_score_at,
     board: finished ? null : attempt.board,
     durationMs: attempt.expires_at - attempt.started_at,
     remainingMs: finished ? 0 : Math.max(0, attempt.expires_at - now),
@@ -90,10 +93,12 @@ async function getDaily(db, window, account, now, requested) {
       ), ranked AS (
         SELECT nickname, avatar, score, elapsedMs, user_id,
           ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}) AS rank,
-          COUNT(*) OVER () AS total
+          COUNT(*) OVER () AS total,
+          LAG(score) OVER (ORDER BY ${RANK_ORDER}) AS aheadScore,
+          LAG(elapsedMs) OVER (ORDER BY ${RANK_ORDER}) AS aheadMs
         FROM results
       )
-      SELECT nickname, avatar, score, elapsedMs, rank, total, user_id = ? AS isMe
+      SELECT nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
     `).bind(roundId, now, account?.id ?? '').all()
   ]);
@@ -197,11 +202,13 @@ async function recordMove(db, userId, body, now) {
   if (!result.cleared) return json({ attempt: attemptView(attempt, now), accepted: false });
   const board = result.board.map(cell => cell.active ? cell.value : 0).join('');
   const score = attempt.score + result.cleared;
+  const combo = nextCombo(attempt.combo, now - attempt.last_score_at);
   const updated = await db.prepare(`
-    UPDATE daily_attempts SET board = ?, score = ?, revision = revision + 1, last_score_at = ?, finished_at = ?
+    UPDATE daily_attempts SET board = ?, score = ?, revision = revision + 1, last_score_at = ?, finished_at = ?,
+      combo = ?, max_combo = MAX(max_combo, ?)
     WHERE day = ? AND user_id = ? AND revision = ? AND finished_at IS NULL AND expires_at > ?
     RETURNING *
-  `).bind(board, score, now, score === BOARD_SIZE ? now : null, roundId, userId, revision, now).first();
+  `).bind(board, score, now, score === BOARD_SIZE ? now : null, combo, combo, roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }

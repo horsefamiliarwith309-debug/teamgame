@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=17">
+    <link rel="stylesheet" href="styles.css?v=18">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -24,7 +24,7 @@
           <button class="mode-button" id="practice-entry" type="button">
             <span aria-hidden="true">✦</span><span><strong>自由练习</strong><small class="lobby-practice-best"><span id="lobby-best">今日最高 0 分</span><span id="lobby-global" hidden></span></small></span><span aria-hidden="true">›</span>
           </button>
-          <button class="text-button" id="practice-records-entry" type="button">练习纪录 ›</button>
+          <button class="text-button" id="practice-records-entry" type="button">练习排行 ›</button>
         </div>
       </section>
       <div class="game-shell" id="round-view" aria-label="凑个十小游戏" hidden>
@@ -137,7 +137,7 @@
         <header class="daily-nav">
           <button id="practice-records-back" type="button">‹ 大厅</button>
         </header>
-        <div class="daily-banner"><h2 id="practice-records-title">练习纪录</h2></div>
+        <div class="daily-banner"><h2 id="practice-records-title">练习排行</h2></div>
         <div class="daily-body">
           <div id="practice-records-content"></div>
           <button class="daily-action" id="practice-records-play" type="button">开始练习</button>
@@ -153,7 +153,7 @@
       </div>
       <dl class="summary-stats"></dl>
     </template>
-    <script src="engine.js?v=11"></script>
+    <script src="engine.js?v=12"></script>
     <dialog id="admin-panel" class="daily-card admin-panel" aria-labelledby="admin-title">
       <header class="daily-nav"><h2 id="admin-title">玩家管理</h2>
         <button type="button" id="admin-close">关闭</button>
@@ -178,6 +178,6 @@
         </section>
       </div>
     </dialog>
-    <script src="app.js?v=14"></script>
+    <script src="app.js?v=15"></script>
   </body>
 </html>

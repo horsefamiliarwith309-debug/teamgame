@@ -17,6 +17,9 @@ const GROUP_SIZE_WEIGHTS = {
     9: 1,
     10: 1
 };
+function nextCombo(previous, gapMs) {
+    return previous > 0 && gapMs >= 0 && gapMs <= 3000 ? previous + 1 : 1;
+}
 function createSeededRandom(seed) {
     let state = seed >>> 0;
     return () => {
@@ -292,6 +295,7 @@ globalThis.FruitBoxEngine = {
     TARGET_SUM,
     createSeededRandom,
     dailyBoardSeed,
+    nextCombo,
     createSolvableBoard,
     createBoard,
     normalizeSelection,

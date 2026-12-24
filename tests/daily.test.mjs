@@ -12,6 +12,7 @@ const sql = await readFile(new URL('../drizzle/0000_daily_challenges.sql', impor
 const practiceSql = await readFile(new URL('../drizzle/0001_practice_records.sql', import.meta.url), 'utf8');
 const resetSql = await readFile(new URL('../drizzle/0002_archive_reset_round.sql', import.meta.url), 'utf8');
 const adminSql = await readFile(new URL('../drizzle/0003_player_management.sql', import.meta.url), 'utf8');
+const comboSql = await readFile(new URL('../drizzle/0004_daily_combo.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -21,6 +22,7 @@ function database() {
   sqlite.exec(practiceSql);
   sqlite.exec(resetSql);
   sqlite.exec(adminSql);
+  sqlite.exec(comboSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -117,6 +119,8 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(finished.leaderboard[0].score, saved.score);
   assert.equal(finished.leaderboard[0].elapsedMs, 1000);
   assert.equal(finished.myRank.rank, 1);
+  assert.equal(finished.attempt.maxCombo, 1);
+  assert.equal(finished.leaderboard[1].aheadScore, saved.score);
   assert.equal(finished.rankedCount, 2);
   assert.equal((await (await api('/start', sameAlice, start)).json()).attempt.status, 'finished');
   assert.equal((await (await api('/move', alice, { ...move, revision: 1 })).json()).accepted, false);
@@ -251,6 +255,8 @@ test('practice records replay moves, keep best scores, and roll over the daily r
   assert.equal((await api('/finish', alice, { id: a.id, moves: [[0, 1, 1, 0]] })).status, 400);
   const first = await (await api('/finish', alice, { id: a.id, moves, score: 160 })).json();
   assert.equal(first.today.personal, score(3));
+  assert.equal(first.today.myRank.rank, 1);
+  assert.equal(first.today.leaderboard[0].score, score(3));
   assert.equal(first.today.global.username, '练习一号');
   const repeated = await (await api('/finish', alice, { id: a.id, moves: [] })).json();
   assert.equal(repeated.history.personal, score(3));

@@ -17,16 +17,31 @@ async function records(db, account, now) {
     WHERE excluded = 0 AND accounts.unranked = 0 ${condition}
     ORDER BY practice_records.score DESC, recorded_at ASC, user_id ASC LIMIT 1
   `).bind(...parameters).first();
-  const [todayPersonal, todayGlobal, historyPersonal, historyGlobal] = await Promise.all([
-    account ? best('AND day = ? AND user_id = ?', day, account.id) : null,
-    best('AND day = ?', day),
+  const [ranks, historyPersonal, historyGlobal] = await Promise.all([
+    db.prepare(`
+      WITH ranked AS (
+        SELECT username, avatar, score, user_id,
+          ROW_NUMBER() OVER (ORDER BY score DESC, recorded_at, user_id) AS rank,
+          COUNT(*) OVER () AS total
+        FROM practice_records JOIN accounts ON accounts.id = practice_records.user_id
+        WHERE day = ? AND excluded = 0 AND accounts.unranked = 0
+      )
+      SELECT username, avatar, score, rank, total, user_id = ? AS isMe
+      FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
+    `).bind(day, account?.id ?? '').all(),
     account ? best('AND user_id = ?', account.id) : null,
     best('')
   ]);
+  const myRank = ranks.results.find(row => row.isMe) ?? null;
+  const top = ranks.results[0];
   return {
     day,
     account: account ? { username: account.username, avatar: account.avatar } : null,
-    today: { personal: todayPersonal?.score ?? 0, global: todayGlobal },
+    today: {
+      personal: myRank?.score ?? 0,
+      global: top ? { username: top.username, avatar: top.avatar, score: top.score } : null,
+      myRank, total: top?.total ?? 0, leaderboard: ranks.results.filter(row => row.rank <= 50)
+    },
     history: { personal: historyPersonal?.score ?? 0, global: historyGlobal }
   };
 }
