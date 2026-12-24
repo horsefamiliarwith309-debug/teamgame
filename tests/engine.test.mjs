@@ -20,7 +20,7 @@ for (let seed = 1; seed <= 50; seed++) {
   assert.deepEqual(first, second, `seed ${seed} must be deterministic`);
   assert.equal(first.board.length, BOARD_COLUMNS * BOARD_ROWS);
   assert.ok(first.board.every((apple) => apple.value >= 1 && apple.value <= 9));
-  assert.ok(first.solution.length >= 60 && first.solution.length <= 67);
+  assert.ok(first.solution.length >= 56 && first.solution.length <= 62);
   assert.ok(first.solution.some(step => step.cellIds.length >= 4));
 
   let board = first.board;

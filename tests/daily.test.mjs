@@ -92,10 +92,13 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   const lastMillisecond = await (await api('', alice)).json();
   assert.equal(lastMillisecond.attempt.status, 'playing');
   assert.equal(lastMillisecond.attempt.remainingMs, 1);
+  assert.equal(lastMillisecond.attempt.playedMs, 89_999);
   now++;
   const finished = await (await api('', alice)).json();
   assert.equal(finished.attempt.status, 'finished');
   assert.equal(finished.attempt.board, null);
+  assert.equal(finished.attempt.playedMs, 90_000);
+  assert.equal(finished.attempt.revision, 1);
   assert.equal(finished.leaderboard[0].nickname, '玩家一');
   assert.equal(finished.leaderboard[0].avatar, '🐼');
   assert.equal(finished.leaderboard[0].score, saved.score);

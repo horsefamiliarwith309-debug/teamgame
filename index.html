@@ -3,17 +3,17 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#839da3">
+    <meta name="theme-color" content="#dff3ff">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=12">
+    <link rel="stylesheet" href="styles.css?v=13">
   </head>
   <body>
     <main class="game-page" id="game">
       <section class="lobby" id="lobby" aria-labelledby="lobby-title">
         <div class="lobby-cover">
           <h1 id="lobby-title">凑个十</h1>
-          <img src="assets/lobby.jpg?v=2" alt="" fetchpriority="high">
+          <img src="assets/lobby.jpg?v=3" alt="" fetchpriority="high">
         </div>
         <div class="lobby-actions">
           <button class="mode-button mode-daily" id="daily-entry" type="button">
@@ -46,10 +46,11 @@
         </div>
         <div class="board-frame">
           <div class="board" id="board" role="application" tabindex="-1" aria-label="数字棋盘" aria-describedby="keyboard-help"></div>
-          <div class="game-overlay is-hidden" id="overlay">
+          <div class="game-overlay is-hidden" id="overlay" role="dialog" aria-labelledby="overlay-title">
             <div class="overlay-card">
-              <h2 id="overlay-title"></h2>
+              <h2 id="overlay-title" tabindex="-1"></h2>
               <p id="overlay-copy"></p>
+              <div id="practice-summary" hidden></div>
               <button class="primary-button" id="overlay-action" type="button">再来一局</button>
               <button class="text-button" id="round-back" type="button">返回大厅</button>
             </div>
@@ -69,6 +70,14 @@
           <p class="daily-status" id="daily-status" role="status"></p>
         </div>
         <div class="daily-body">
+          <section class="daily-summary" id="daily-summary" aria-labelledby="daily-result-title" hidden>
+            <h3 id="daily-result-title" tabindex="-1">本局结算</h3>
+            <div id="daily-summary-content"></div>
+            <div class="summary-actions">
+              <button class="daily-action" id="result-rank" type="button">查看今日排行</button>
+              <button class="text-button" id="result-practice" type="button">去自由练习</button>
+            </div>
+          </section>
           <div class="daily-account" id="daily-account" hidden>
               <form id="account-form" hidden>
                 <label for="username">用户名</label>
@@ -101,10 +110,9 @@
           </div>
           <section aria-labelledby="rank-title">
             <div class="rank-heading">
-              <h3 id="rank-title">今日排行</h3>
+              <h3 id="rank-title" tabindex="-1">今日排行</h3>
               <span id="rank-meta"></span>
             </div>
-            <div id="my-result" class="my-result" hidden></div>
             <ol class="podium" id="podium" aria-label="前三名" hidden></ol>
             <ol class="rank-list" id="daily-ranks" aria-label="排行榜" hidden></ol>
             <p id="rank-empty" role="status">暂时没有成绩</p>
@@ -112,7 +120,15 @@
         </div>
       </section>
     </main>
-    <script src="engine.js?v=10"></script>
-    <script src="app.js?v=10"></script>
+    <template id="result-stats">
+      <div class="result-highlight" hidden></div>
+      <div class="summary-score"><strong></strong><span></span></div>
+      <div class="summary-progress">
+        <progress aria-label="棋盘清除进度"></progress><span></span>
+      </div>
+      <dl class="summary-stats"></dl>
+    </template>
+    <script src="engine.js?v=11"></script>
+    <script src="app.js?v=11"></script>
   </body>
 </html>

@@ -26,6 +26,8 @@ const overlay = document.querySelector("#overlay");
 const overlayTitle = document.querySelector("#overlay-title");
 const overlayCopy = document.querySelector("#overlay-copy");
 const overlayAction = document.querySelector("#overlay-action");
+const practiceSummary = document.querySelector("#practice-summary");
+const resultStats = document.querySelector("#result-stats");
 const roundView = document.querySelector("#round-view");
 const lobby = document.querySelector("#lobby");
 const lobbyBest = document.querySelector("#lobby-best");
@@ -56,10 +58,12 @@ const dailyStart = document.querySelector("#daily-start");
 const dailyResume = document.querySelector("#daily-resume");
 const dailyRefresh = document.querySelector("#daily-refresh");
 const dailyAccount = document.querySelector("#daily-account");
+const dailySummary = document.querySelector("#daily-summary");
+const dailyResultTitle = document.querySelector("#daily-result-title");
+const dailySummaryContent = document.querySelector("#daily-summary-content");
 const rankButtons = [...document.querySelectorAll("[data-board]")];
 const rankTitle = document.querySelector("#rank-title");
 const rankMeta = document.querySelector("#rank-meta");
-const myResult = document.querySelector("#my-result");
 const podium = document.querySelector("#podium");
 const dailyRanks = document.querySelector("#daily-ranks");
 const rankEmpty = document.querySelector("#rank-empty");
@@ -83,6 +87,7 @@ let dailySave = null;
 let panelRequest = 0;
 let registering = false;
 let score = 0;
+let practiceClears = 0;
 let remainingMs = ROUND_MS;
 let deadline = 0;
 let drag = null;
@@ -219,16 +224,25 @@ function setStatus(nextStatus) {
   pauseButton.disabled = mode === "daily" || (status !== "playing" && status !== "paused");
   resetButton.disabled = mode === "daily";
   pauseButton.innerHTML = status === "paused" ? "<span aria-hidden=\"true\">▶</span> 继续" : "<span aria-hidden=\"true\">Ⅱ</span> 暂停";
+  const finished = status === "complete" || status === "timeup";
+  practiceSummary.hidden = !finished;
+  overlayCopy.hidden = status !== "paused";
   if (status === "paused") {
     overlay.classList.remove("is-hidden");
     overlayTitle.textContent = "游戏暂停";
     overlayCopy.textContent = "倒计时已暂停，随时可以继续。";
     overlayAction.textContent = "继续挑战";
-  } else if (status === "complete" || status === "timeup") {
+  } else if (finished) {
+    const record = saveBest();
     overlay.classList.remove("is-hidden");
-    overlayTitle.textContent = status === "complete" ? "全部消除！" : "时间到！";
-    overlayCopy.textContent = status === "complete" ? `成功消除全部 ${TOTAL_APPLES} 个数字，用时 ${formatTime(ROUND_MS - remainingMs)}。` : `本局消除了 ${score} / ${TOTAL_APPLES} 个数字。`;
+    overlayTitle.textContent = status === "complete" ? "全部清除！" : "本局结算";
+    renderSummary(practiceSummary, {
+      score, clears: practiceClears, playedMs: ROUND_MS - remainingMs,
+      metric: ["练习最高", `${bestScore} 分`],
+      highlight: record ? "刷新个人纪录" : ""
+    });
     overlayAction.textContent = "再来一局";
+    overlayTitle.focus({ preventScroll: true });
   } else {
     overlay.classList.add("is-hidden");
   }
@@ -246,9 +260,12 @@ function renderTimer() {
 
 function beginRound() {
   prepareSound();
+  if (mode === "daily") history.replaceState(null, "", location.pathname);
   mode = "practice";
+  dailyAttempt = null;
   game = createSolvableBoard();
   score = 0;
+  practiceClears = 0;
   remainingMs = ROUND_MS;
   deadline = Date.now() + remainingMs;
   drag = null;
@@ -259,6 +276,7 @@ function beginRound() {
   renderTimer();
   setFeedback("拖动框选数字，凑成 10 就能消除。");
   setStatus("playing");
+  window.scrollTo(0, 0);
 }
 
 function pointFromEvent(event, rect) {
@@ -294,6 +312,7 @@ function applySelection(selection) {
   }
   game = { ...game, board: result.board };
   score += result.cleared;
+  practiceClears++;
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
   celebrateClear(selection, result.cleared);
@@ -301,7 +320,6 @@ function applySelection(selection) {
     remainingMs = Math.max(0, deadline - Date.now());
     renderTimer();
     setStatus("complete");
-    saveBest();
   }
 }
 
@@ -318,11 +336,11 @@ function celebrateClear(selection, count) {
 }
 
 function saveBest() {
-  if (score > bestScore) {
-    bestScore = score;
-    localStorage.setItem(bestScoreKey, String(bestScore));
-  }
+  if (score <= bestScore) return false;
+  bestScore = score;
+  localStorage.setItem(bestScoreKey, String(bestScore));
   lobbyBest.textContent = `最高 ${bestScore} 分`;
+  return true;
 }
 
 function showHint() {
@@ -375,6 +393,26 @@ function rankText(tag, className, value) {
   return element;
 }
 
+function renderSummary(container, { score, clears, playedMs, metric, highlight }) {
+  const content = resultStats.content.cloneNode(true);
+  const feature = content.querySelector(".result-highlight");
+  feature.hidden = !highlight;
+  feature.textContent = highlight;
+  content.querySelector(".summary-score strong").textContent = score;
+  content.querySelector(".summary-score span").textContent = `/ ${TOTAL_APPLES}`;
+  const progress = content.querySelector("progress");
+  progress.max = TOTAL_APPLES;
+  progress.value = score;
+  content.querySelector(".summary-progress span").textContent = `已清除 ${Math.round(score / TOTAL_APPLES * 100)}%`;
+  const stats = content.querySelector(".summary-stats");
+  for (const [label, value] of [["成功消除", `${clears} 次`], ["本局用时", formatTime(playedMs)], metric]) {
+    const stat = document.createElement("div");
+    stat.append(rankText("dt", "summary-label", label), rankText("dd", "summary-value", value));
+    stats.append(stat);
+  }
+  container.replaceChildren(content);
+}
+
 function rankEntry(entry, onPodium) {
   const row = document.createElement("li");
   row.className = onPodium ? "podium-place" : "rank-row";
@@ -395,7 +433,6 @@ function rankEntry(entry, onPodium) {
 function renderRanks(error) {
   const daily = rankBoard === "today";
   const entries = (daily ? dailyData?.leaderboard : honors?.[rankBoard]) ?? [];
-  const personal = daily && dailyData?.myRank;
   rankTitle.textContent = { today: "今日排行", crowns: "累计夺冠王", tails: "累计吊车尾", regulars: "累计出勤王" }[rankBoard];
   rankMeta.textContent = daily
     ? dailyData ? `${dailyData.rankedCount} 人完赛` : ""
@@ -404,14 +441,6 @@ function renderRanks(error) {
     button.setAttribute("aria-pressed", String(button.dataset.board === rankBoard));
   }
 
-  myResult.hidden = !personal;
-  if (personal) {
-    myResult.dataset.gold = String(personal.rank === 1);
-    myResult.replaceChildren(
-      rankText("span", "result-label", personal.rank === 1 ? "👑 暂居榜首" : `我的成绩 · 第 ${personal.rank} 名`),
-      rankText("strong", "result-score", `${personal.score} 分`)
-    );
-  }
   podium.hidden = !daily || !entries.length;
   podium.replaceChildren(...(daily ? entries.slice(0, 3).map(entry => rankEntry(entry, true)) : []));
   const listed = daily ? entries.slice(3) : entries;
@@ -442,7 +471,7 @@ async function showRank(board) {
 }
 
 function renderDailyPanel(data) {
-  const { day, account, attempt } = data;
+  const { day, account, attempt, myRank } = data;
   dailyDate.textContent = day;
   dailyDate.dateTime = day;
   accountForm.hidden = Boolean(account);
@@ -450,8 +479,15 @@ function renderDailyPanel(data) {
   accountLogout.hidden = !account;
   dailyStart.hidden = !account || Boolean(attempt);
   dailyResume.hidden = attempt?.status !== "playing";
-  if (attempt?.status === "finished") {
-    dailyStatus.textContent = `今日已挑战 · ${attempt.score} 分`;
+  dailySummary.hidden = attempt?.status !== "finished";
+  if (!dailySummary.hidden) {
+    dailyStatus.textContent = myRank ? "成绩已计入今日排行" : "今日已完赛";
+    dailyResultTitle.textContent = attempt.score === TOTAL_APPLES ? "全部清除！" : "本局结算";
+    renderSummary(dailySummaryContent, {
+      score: attempt.score, clears: attempt.revision, playedMs: attempt.playedMs ?? attempt.durationMs,
+      metric: ["今日名次", myRank ? `第 ${myRank.rank} 名` : "更新中"],
+      highlight: myRank?.rank === 1 ? "🏆 暂居榜首" : ""
+    });
   } else if (attempt) {
     dailyStatus.textContent = "本局进行中，倒计时仍在继续。";
   } else if (account) {
@@ -463,6 +499,7 @@ function renderDailyPanel(data) {
 }
 
 async function openDaily() {
+  const fromRound = status === "playing";
   settings.open = false;
   mode = "daily";
   dailyAttempt = null;
@@ -473,7 +510,7 @@ async function openDaily() {
   history.replaceState(null, "", "?daily=1");
   const requestId = ++panelRequest;
   dailyStatus.textContent = "正在加载今日挑战…";
-  dailyAccount.hidden = true;
+  dailyAccount.hidden = dailySummary.hidden = true;
   dailyRefresh.disabled = true;
   showRank(rankBoard);
   try {
@@ -481,6 +518,7 @@ async function openDaily() {
     if (requestId !== panelRequest) return;
     dailyData = data;
     renderDailyPanel(data);
+    if (fromRound && !dailySummary.hidden) dailyResultTitle.focus();
   } catch {
     if (requestId !== panelRequest) return;
     dailyStatus.textContent = "每日挑战暂时无法连接，请刷新重试。";
@@ -512,6 +550,7 @@ function playDaily(attempt) {
   panelRequest++;
   restoreDaily(attempt);
   setStatus("playing");
+  window.scrollTo(0, 0);
 }
 
 function submitDailyMove(selection, result) {
@@ -700,6 +739,12 @@ dailyStart.addEventListener("click", async () => {
   } finally { dailyStart.disabled = false; }
 });
 document.querySelector("#daily-back").addEventListener("click", goHome);
+document.querySelector("#result-rank").addEventListener("click", () => {
+  showRank("today");
+  rankTitle.focus({ preventScroll: true });
+  rankTitle.scrollIntoView({ block: "start" });
+});
+document.querySelector("#result-practice").addEventListener("click", beginRound);
 document.querySelector("#round-back").addEventListener("click", goHome);
 document.querySelector("#home").addEventListener("click", goHome);
 hintButton.addEventListener("click", () => { settings.open = false; showHint(); });
@@ -729,7 +774,6 @@ setInterval(() => {
           openDaily();
         }
       } else {
-        saveBest();
         setStatus("timeup");
         setFeedback(`时间到，本局消除 ${score} 个数字。`);
       }

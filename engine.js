@@ -7,9 +7,9 @@ const ROUND_SECONDS = 90;
 const TARGET_SUM = 10;
 const DAILY_RESET_UTC_HOUR = 5;
 const GROUP_SIZE_WEIGHTS = {
-    2: 22,
-    3: 31,
-    4: 25,
+    2: 18,
+    3: 33,
+    4: 27,
     5: 13,
     6: 6,
     7: 4,
@@ -193,8 +193,8 @@ function createSolvableBoard(randomOrSeed = Math.random, rows = BOARD_ROWS, colu
         throw new RangeError("A solvable board requires at least two cells");
     const minimumGroups = Math.ceil(cellCount / 10);
     const maximumGroups = Math.floor(cellCount / 2);
-    const preferredMinimum = Math.max(minimumGroups, Math.min(maximumGroups, Math.round(cellCount * .375)));
-    const preferredMaximum = Math.max(preferredMinimum, Math.min(maximumGroups, Math.round(cellCount * .42)));
+    const preferredMinimum = Math.max(minimumGroups, Math.min(maximumGroups, Math.round(cellCount * .35)));
+    const preferredMaximum = Math.max(preferredMinimum, Math.min(maximumGroups, Math.round(cellCount * .39)));
     for (let attempt = 0; attempt < 40; attempt++) {
         const groupCount = randomInteger(random, preferredMinimum, preferredMaximum);
         const groupSizes = createGroupSizes(cellCount, groupCount, random);
