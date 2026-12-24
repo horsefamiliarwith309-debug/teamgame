@@ -1,0 +1,7 @@
+/dist/
+/node_modules/
+/.local/
+/.env*
+/.dev.vars*
+/.sites-runtime/
+/.sites-checkout/

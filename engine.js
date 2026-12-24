@@ -1,8 +1,8 @@
 (function () {
 "use strict";
 
-const BOARD_COLUMNS = 17;
-const BOARD_ROWS = 10;
+const BOARD_COLUMNS = 10;
+const BOARD_ROWS = 16;
 const ROUND_SECONDS = 120;
 const TARGET_SUM = 10;
 const DAILY_RESET_UTC_HOUR = 5;
@@ -285,7 +285,7 @@ function formatTime(milliseconds) {
     return `${minutes}:${seconds.toString().padStart(2, "0")}.${tenths}`;
 }
 
-window.FruitBoxEngine = {
+globalThis.FruitBoxEngine = {
     BOARD_COLUMNS,
     BOARD_ROWS,
     ROUND_SECONDS,

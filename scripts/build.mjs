@@ -1,0 +1,55 @@
+import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const project = new URL('../', import.meta.url);
+const dist = new URL('dist/', project);
+const output = new URL('server/', dist);
+await rm(output, { recursive: true, force: true });
+await mkdir(output, { recursive: true });
+await mkdir(new URL('.openai/', dist), { recursive: true });
+await cp(new URL('.openai/hosting.json', project), new URL('.openai/hosting.json', dist));
+
+const files = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
+  '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
+  '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
+  '/LICENSE': ['LICENSE', 'text/plain; charset=utf-8']
+};
+const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type]]) =>
+  [path, { body: await readFile(new URL(file, project), 'utf8'), type }]
+)));
+
+const entry = `import { dailyApi } from './server/daily.mjs';
+import { accountApi } from './server/account.mjs';
+
+const assets = ${JSON.stringify(assets)};
+
+export default { async fetch(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  try {
+    if (path.startsWith('/api/account/')) return await accountApi(request, env);
+    if (path.startsWith('/api/')) return await dailyApi(request, env);
+    const asset = Object.hasOwn(assets, path) ? assets[path] : null;
+    if (!asset) return new Response(null, { status: 404 });
+    if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
+    return new Response(request.method === 'HEAD' ? null : asset.body, { headers: {
+      'content-type': asset.type,
+      'cache-control': 'no-cache',
+      'referrer-policy': 'same-origin',
+      'x-content-type-options': 'nosniff'
+    } });
+  } catch (error) {
+    console.error('Game request failed', path, error instanceof Error ? error.name : 'Error');
+    return Response.json({ error: '服务器暂时无法处理请求，请稍后再试。' }, { status: 503, headers: { 'cache-control': 'no-store' } });
+  }
+} };
+`;
+await build({
+  stdin: { contents: entry, resolveDir: fileURLToPath(project), sourcefile: 'worker.mjs' },
+  format: 'esm', platform: 'browser', bundle: true, target: 'es2022',
+  outfile: fileURLToPath(new URL('index.js', output))
+});
+console.log('Built the game and daily challenge Worker.');

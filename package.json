@@ -1,0 +1,14 @@
+{
+  "name": "cougeshi-teamgame",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node tests/engine.test.mjs && node --test tests/daily.test.mjs"
+  },
+  "dependencies": {
+    "bcryptjs": "3.0.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
