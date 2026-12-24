@@ -20,6 +20,12 @@
 
 使用 Worker 托管时，构建产物位于 `dist/server/index.js`，需要 `DB` 数据库绑定并应用 `drizzle/` 下的迁移。原托管配置位于 `.openai/hosting.json`。
 
+### Railway
+
+在 Railway 连接本仓库，用 Railpack 运行构建和启动脚本。为服务生成公开域名，并挂载持久卷（例如 `/data`）。游戏自动从平台变量取得 HTTPS 地址、端口和卷路径，将 SQLite 数据库存入挂载卷。使用单个实例，健康检查可设为 `/api/daily`。
+
+从旧站迁移时，使用私有快照导入 `accounts`、`daily_boards` 和 `daily_attempts` 三张表。快照为 JSON 对象，键为表名，值为包含完整字段的行数组。停止目标服务后，运行 `npm run import-data -- /data/cougeshi.sqlite < private-snapshot.json` 导入空数据库。快照包含密码哈希，应通过私有通道传输。原账号可用同一密码重新登录。
+
 ## 上游与许可
 
 游戏引擎基于 [weizixiao/fruit-box-game](https://github.com/weizixiao/fruit-box-game)，保留 [MIT 许可证](LICENSE)和上游的 [算法说明](docs/ALGORITHM.md)。

@@ -5,13 +5,21 @@ import { dirname, resolve } from 'node:path';
 import app from '../dist/server/index.js';
 import { openDatabase } from './sqlite.mjs';
 
-const host = process.env.HOST || '127.0.0.1';
+const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
+const railwayVolume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
+const host = process.env.HOST || (railwayDomain ? '0.0.0.0' : '127.0.0.1');
 const port = Number(process.env.PORT || 8080);
-const origin = new URL(process.env.PUBLIC_ORIGIN || `http://localhost:${port}`);
+const defaultOrigin = railwayDomain ? `https://${railwayDomain}` : `http://localhost:${port}`;
+const origin = new URL(process.env.PUBLIC_ORIGIN || defaultOrigin);
 const trustProxy = process.env.TRUST_PROXY === '1';
-const dbPath = resolve(process.env.DATABASE_PATH || '.local/cougeshi.sqlite');
+const dbPath = process.env.DATABASE_PATH
+  ? resolve(process.env.DATABASE_PATH)
+  : resolve(railwayVolume || '.local', 'cougeshi.sqlite');
 const maxBodyBytes = 4096;
 
+if (railwayDomain && !railwayVolume && !process.env.DATABASE_PATH) {
+  throw new Error('Attach a persistent volume for game accounts and daily scores.');
+}
 if (!['http:', 'https:'].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
   throw new Error('PUBLIC_ORIGIN must be an HTTP(S) origin without a path.');
 }
