@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#839da3">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=8">
+    <link rel="stylesheet" href="styles.css?v=9">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -29,8 +29,7 @@
           <div class="best-score"><span>最高</span><strong id="best">0</strong></div>
         </header>
         <div class="timer-row">
-          <div class="timer-track" aria-hidden="true"><b id="timer-bar"></b></div>
-          <strong id="timer" aria-label="剩余时间">2:00.0</strong>
+          <div class="timer-track" id="timer" role="progressbar" aria-label="剩余时间" aria-valuenow="100"><b id="timer-bar"></b></div>
         </div>
         <div class="board-frame">
           <div class="board" id="board" role="application" tabindex="-1" aria-label="数字棋盘" aria-describedby="keyboard-help"></div>
@@ -83,7 +82,7 @@
         <p class="keyboard-help" id="keyboard-help">键盘：方向键移动，Shift + 方向键扩选，Enter 消除，Esc 取消。</p>
       </div>
     </main>
-    <script src="engine.js?v=7"></script>
-    <script src="app.js?v=7"></script>
+    <script src="engine.js?v=8"></script>
+    <script src="app.js?v=8"></script>
   </body>
 </html>

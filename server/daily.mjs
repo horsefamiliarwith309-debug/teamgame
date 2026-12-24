@@ -36,6 +36,7 @@ function attemptView(attempt, now) {
     score: attempt.score,
     revision: attempt.revision,
     board: finished ? null : attempt.board,
+    durationMs: attempt.expires_at - attempt.started_at,
     remainingMs: finished ? 0 : Math.max(0, attempt.expires_at - now),
     elapsedMs: (attempt.last_score_at ?? attempt.expires_at) - attempt.started_at
   };

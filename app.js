@@ -12,6 +12,8 @@ const {
 } = window.FruitBoxEngine;
 
 const TOTAL_APPLES = BOARD_COLUMNS * BOARD_ROWS;
+const ROUND_MS = ROUND_SECONDS * 1000;
+const MIN_PASSWORD_LENGTH = 8;
 const boardElement = document.querySelector("#board");
 const overlay = document.querySelector("#overlay");
 const overlayTitle = document.querySelector("#overlay-title");
@@ -62,7 +64,7 @@ let pendingDailyMove = null;
 let panelRequest = 0;
 let registering = false;
 let score = 0;
-let remainingMs = ROUND_SECONDS * 1000;
+let remainingMs = ROUND_MS;
 let deadline = 0;
 let drag = null;
 let keyboardRange = null;
@@ -153,9 +155,6 @@ function renderSelection() {
     box.style.top = `${selection.top / BOARD_ROWS * 100}%`;
     box.style.width = `${(selection.right - selection.left) / BOARD_COLUMNS * 100}%`;
     box.style.height = `${(selection.bottom - selection.top) / BOARD_ROWS * 100}%`;
-    const sum = document.createElement("span");
-    sum.textContent = String(inspected.sum);
-    box.append(sum);
     boardElement.append(box);
   }
   boardElement.querySelectorAll(".cell").forEach((cell, id) => cell.classList.toggle("selected", selected.has(id)));
@@ -192,7 +191,7 @@ function setStatus(nextStatus) {
   } else if (status === "complete" || status === "timeup") {
     overlay.classList.remove("is-hidden");
     overlayTitle.textContent = status === "complete" ? "全部消除！" : "时间到！";
-    overlayCopy.textContent = status === "complete" ? `成功消除全部 ${TOTAL_APPLES} 个数字，用时 ${formatTime(ROUND_SECONDS * 1000 - remainingMs)}。` : `本局消除了 ${score} / ${TOTAL_APPLES} 个数字。`;
+    overlayCopy.textContent = status === "complete" ? `成功消除全部 ${TOTAL_APPLES} 个数字，用时 ${formatTime(ROUND_MS - remainingMs)}。` : `本局消除了 ${score} / ${TOTAL_APPLES} 个数字。`;
     overlayAction.textContent = "再来一局";
   } else {
     overlay.classList.add("is-hidden");
@@ -202,15 +201,18 @@ function setStatus(nextStatus) {
 }
 
 function renderTimer() {
-  timerElement.textContent = formatTime(remainingMs);
-  timerBar.style.width = `${remainingMs / (ROUND_SECONDS * 1000) * 100}%`;
+  const durationMs = dailyAttempt?.durationMs || ROUND_MS;
+  const percentage = Math.min(100, remainingMs / durationMs * 100);
+  timerBar.style.width = `${percentage}%`;
+  timerElement.setAttribute("aria-valuenow", String(Math.round(percentage)));
+  timerElement.setAttribute("aria-valuetext", `剩余 ${Math.ceil(remainingMs / 1000)} 秒`);
 }
 
 function beginRound() {
   mode = "practice";
   game = createSolvableBoard();
   score = 0;
-  remainingMs = ROUND_SECONDS * 1000;
+  remainingMs = ROUND_MS;
   deadline = Date.now() + remainingMs;
   drag = null;
   keyboardRange = null;
@@ -338,7 +340,7 @@ function renderDailyPanel(data) {
   } else if (attempt) {
     dailyStatus.textContent = "本局进行中，倒计时仍在继续。";
   } else if (account) {
-    dailyStatus.textContent = `${account.avatar} ${account.username} · 今日可挑战一次，开局后计时 120 秒。`;
+    dailyStatus.textContent = `${account.avatar} ${account.username} · 今日可挑战一次，开局后计时 ${ROUND_SECONDS} 秒。`;
   } else {
     dailyStatus.textContent = "所有玩家同一棋盘，每天一次。";
   }
@@ -438,7 +440,7 @@ function goHome() {
   history.replaceState(null, "", location.pathname);
   game = createSolvableBoard();
   score = 0;
-  remainingMs = ROUND_SECONDS * 1000;
+  remainingMs = ROUND_MS;
   renderBoard();
   renderTimer();
   setStatus("intro");
@@ -512,11 +514,11 @@ dailyResume.addEventListener("click", async () => {
 accountToggle.addEventListener("click", () => {
   registering = !registering;
   document.querySelector("#avatar-field").hidden = !registering;
-  passwordInput.minLength = registering ? 15 : 1;
+  passwordInput.minLength = registering ? MIN_PASSWORD_LENGTH : 1;
   passwordInput.autocomplete = registering ? "new-password" : "current-password";
   accountSubmit.textContent = registering ? "注册并登录" : "登录";
   accountToggle.textContent = registering ? "返回登录" : "注册账号";
-  dailyStatus.textContent = registering ? "用户名会显示在排行榜，密码至少 15 个字符。" : "所有玩家同一棋盘，每天一次。";
+  dailyStatus.textContent = registering ? `用户名会显示在排行榜，密码至少 ${MIN_PASSWORD_LENGTH} 个字符。` : "所有玩家同一棋盘，每天一次。";
 });
 accountForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -579,5 +581,6 @@ setInterval(() => {
 }, 100);
 
 renderBoard();
+renderTimer();
 setStatus("intro");
 if (new URLSearchParams(location.search).has("daily")) openDaily();

@@ -3,7 +3,7 @@
 
 const BOARD_COLUMNS = 10;
 const BOARD_ROWS = 16;
-const ROUND_SECONDS = 120;
+const ROUND_SECONDS = 90;
 const TARGET_SUM = 10;
 const DAILY_RESET_UTC_HOUR = 5;
 const GROUP_SIZE_WEIGHTS = {

@@ -4,6 +4,7 @@ const COOKIE = '__Host-cougeshi-session';
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
 const AVATARS = new Set(['🐱', '🐶', '🐼', '🦊', '🐰', '🐻', '🐸', '🐯']);
 const PASSWORD_COST = 10;
+const MIN_PASSWORD_LENGTH = 8;
 const DUMMY_HASH = '$2b$10$gSUpyn7MriZKmzcJi7QkCOcnV31Y30bzJy6VEcTkq/QEZ0BWKHZlK';
 const encoder = new TextEncoder();
 
@@ -85,8 +86,8 @@ export async function accountApi(request, env) {
   const username = parseName(input?.username);
   const password = input?.password;
   if (!username || typeof password !== 'string' || encoder.encode(password).length > 72
-    || (registering && Array.from(password).length < 15)) {
-    return response({ error: '用户名用 2–16 个汉字、字母、数字、短横线或下划线，密码至少 15 个字符且最多 72 字节。' }, 400);
+    || (registering && Array.from(password).length < MIN_PASSWORD_LENGTH)) {
+    return response({ error: `用户名用 2–16 个汉字、字母、数字、短横线或下划线，密码至少 ${MIN_PASSWORD_LENGTH} 个字符且最多 72 字节。` }, 400);
   }
   const normalized = username.toLowerCase();
   const ip = request.headers.get('cf-connecting-ip');

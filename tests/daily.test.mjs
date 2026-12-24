@@ -65,6 +65,8 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
     api('/start', alice, start), api('/start', sameAlice, start), api('/start', bob, start)
   ]).then(results => Promise.all(results.map(response => response.json())));
   assert.equal(started.attempt.board.length, 160);
+  assert.equal(started.attempt.durationMs, 90_000);
+  assert.equal(started.attempt.remainingMs, 90_000);
   assert.deepEqual(started.attempt, duplicate.attempt);
   assert.equal(started.attempt.board, secondPlayer.attempt.board);
   assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_attempts').get().n, 2);
@@ -86,7 +88,11 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(recovered.attempt.board, saved.board);
   assert.equal(recovered.leaderboard.length, 0);
 
-  now += 120_000;
+  now = dailyTime + 89_999;
+  const lastMillisecond = await (await api('', alice)).json();
+  assert.equal(lastMillisecond.attempt.status, 'playing');
+  assert.equal(lastMillisecond.attempt.remainingMs, 1);
+  now++;
   const finished = await (await api('', alice)).json();
   assert.equal(finished.attempt.status, 'finished');
   assert.equal(finished.attempt.board, null);
@@ -113,6 +119,11 @@ test('account registration, case-insensitive login and session logout', async t 
   assert.match(stored.password_hash, /^\$2[aby]\$10\$/);
   const duplicate = await accountApi(request('/api/account/register', null, { username: 'test_player', password }), env);
   assert.equal(duplicate.status, 409);
+  const register = candidate => accountApi(request('/api/account/register', null, {
+    username: '八位玩家', password: candidate
+  }), env);
+  assert.equal((await register('test-07')).status, 400);
+  assert.equal((await register('test-008')).status, 200);
   const wrong = await accountApi(request('/api/account/login', null, { username: 'test_player', password: 'incorrect' }), env);
   assert.equal(wrong.status, 401);
   const login = await accountApi(request('/api/account/login', null, { username: 'test_player', password }), env);
