@@ -6,6 +6,7 @@
     { "idx": 1, "version": "6", "when": 1798083840000, "tag": "0001_practice_records", "breakpoints": true },
     { "idx": 2, "version": "6", "when": 1798083840001, "tag": "0002_archive_reset_round", "breakpoints": true },
     { "idx": 3, "version": "6", "when": 1798083840002, "tag": "0003_player_management", "breakpoints": true },
-    { "idx": 4, "version": "6", "when": 1798083840003, "tag": "0004_daily_combo", "breakpoints": true }
+    { "idx": 4, "version": "6", "when": 1798083840003, "tag": "0004_daily_combo", "breakpoints": true },
+    { "idx": 5, "version": "6", "when": 1798083840004, "tag": "0005_reset_password", "breakpoints": true }
   ]
 }

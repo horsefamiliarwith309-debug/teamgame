@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=24">
+    <link rel="stylesheet" href="styles.css?v=25">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -99,6 +99,10 @@
                 <input id="username" name="username" minlength="2" maxlength="16" autocomplete="username" autocapitalize="none" required>
                 <label for="password">密码</label>
                 <input id="password" name="password" type="password" maxlength="72" autocomplete="current-password" required>
+                <div id="change-password-fields" hidden>
+                  <label>设置新密码<input name="newPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password"></label>
+                  <label>再次输入新密码<input name="confirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password"></label>
+                </div>
                 <div class="avatar-field" id="avatar-field" hidden>
                   <label for="avatar">头像</label>
                   <select id="avatar" name="avatar">
@@ -174,20 +178,13 @@
             <label>头像<select name="avatar"></select></label>
             <button class="daily-action">保存玩家信息</button>
           </form>
-          <details id="player-reset">
-            <summary>重置玩家密码</summary>
-            <form id="reset-password">
-              <label>新密码<input name="password" type="password" required minlength="8" maxlength="72" autocomplete="new-password" placeholder="至少 8 个字符"></label>
-              <label>再次输入新密码<input name="repeat" type="password" required minlength="8" maxlength="72" autocomplete="new-password"></label>
-              <button class="daily-action">确认重置密码</button>
-            </form>
-          </details>
+          <button type="button" class="daily-action" id="reset-password">重置玩家密码</button>
           <button type="button" class="text-button" id="player-ranking"></button>
           <h3>每日挑战和练习纪录</h3>
           <div id="player-records"></div>
         </section>
       </div>
     </dialog>
-    <script src="app.js?v=21"></script>
+    <script src="app.js?v=22"></script>
   </body>
 </html>

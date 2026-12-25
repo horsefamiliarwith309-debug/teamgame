@@ -13,6 +13,7 @@ const practiceSql = await readFile(new URL('../drizzle/0001_practice_records.sql
 const resetSql = await readFile(new URL('../drizzle/0002_archive_reset_round.sql', import.meta.url), 'utf8');
 const adminSql = await readFile(new URL('../drizzle/0003_player_management.sql', import.meta.url), 'utf8');
 const comboSql = await readFile(new URL('../drizzle/0004_daily_combo.sql', import.meta.url), 'utf8');
+const resetPasswordSql = await readFile(new URL('../drizzle/0005_reset_password.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -23,6 +24,7 @@ function database() {
   sqlite.exec(resetSql);
   sqlite.exec(adminSql);
   sqlite.exec(comboSql);
+  sqlite.exec(resetPasswordSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -348,19 +350,26 @@ test('only assigned admins can edit players and reversibly exclude scores across
   await update({action:'practice',day:'2026-12-24',exclude:false});
   assert.equal((await best()).history.global.score, 60);
   assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS count FROM moderation_log').get().count, 7);
-  const reset = { action: 'reset-password', username: '新玩家', password: crypto.randomUUID() };
+  const reset = { action: 'reset-password', username: '新玩家' };
   assert.equal((await api('update', user, { ...reset, id })).status, 403);
   assert.equal((await update({ ...reset, id: adminId })).status, 403);
   assert.equal((await update({ ...reset, username: '其他账号' })).status, 409);
-  assert.equal((await update({ ...reset, password: 'short' })).status, 400);
-  assert.equal((await update({ ...reset, password: '密'.repeat(25) })).status, 400);
   assert.equal((await update(reset)).status, 200);
   assert.equal((await daily('')).account, null);
-  const login = candidate => accountApi(request('/api/account/login', null, {
-    username: reset.username, password: candidate
+  const login = (candidate, newPassword) => accountApi(request('/api/account/login', null, {
+    username: reset.username, password: candidate, newPassword
   }), env);
   assert.equal((await login(password)).status, 401);
-  const signedIn = await login(reset.password);
+  const temporary = await login('abc00000');
+  assert.equal(temporary.headers.get('set-cookie'), null);
+  assert.deepEqual(await temporary.json(), { requiresNewPassword: true });
+  assert.equal((await login('abc00000', 'abc00000')).status, 400);
+  assert.equal((await login('abc00000', 'short')).status, 400);
+  assert.equal((await login('abc00000', '密'.repeat(25))).status, 400);
+  const chosen = crypto.randomUUID();
+  const signedIn = await login('abc00000', chosen);
+  assert.equal((await login('abc00000')).status, 401);
+  assert.equal((await login(chosen)).status, 200);
   assert.equal(signedIn.status, 200);
   const fresh = signedIn.headers.get('set-cookie').split(';')[0];
   const practice = await (await practiceApi(request('/api/practice', fresh), env)).json();

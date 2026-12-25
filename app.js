@@ -1190,7 +1190,21 @@ dailyResume.addEventListener("click", async () => {
     if (requestId === panelRequest) dailyStatus.textContent = "暂时无法继续本局，请重试。";
   } finally { dailyResume.disabled = false; }
 });
+const changePasswordFields = document.querySelector("#change-password-fields");
+const { newPassword, confirmPassword } = accountForm.elements;
+
+function showPasswordChange(active) {
+  changePasswordFields.hidden = !active;
+  newPassword.required = confirmPassword.required = active;
+  newPassword.value = confirmPassword.value = "";
+  accountSubmit.textContent = active ? "设置新密码并登录" : "登录";
+}
+
+usernameInput.addEventListener("input", () => {
+  if (!changePasswordFields.hidden) showPasswordChange(false);
+});
 accountToggle.addEventListener("click", () => {
+  showPasswordChange(false);
   registering = !registering;
   document.querySelector("#avatar-field").hidden = !registering;
   passwordInput.minLength = registering ? MIN_PASSWORD_LENGTH : 1;
@@ -1202,12 +1216,24 @@ accountToggle.addEventListener("click", () => {
 accountForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (accountSubmit.disabled) return;
+  if (!changePasswordFields.hidden && newPassword.value !== confirmPassword.value) {
+    dailyStatus.textContent = "两次输入的新密码不一致。";
+    return;
+  }
   const requestId = ++panelRequest;
   accountSubmit.disabled = accountToggle.disabled = true;
   try {
-    await apiRequest(registering ? "/api/account/register" : "/api/account/login", {
-      username: usernameInput.value, password: passwordInput.value, avatar: avatarInput.value
+    const result = await apiRequest(registering ? "/api/account/register" : "/api/account/login", {
+      username: usernameInput.value, password: passwordInput.value, avatar: avatarInput.value,
+      newPassword: changePasswordFields.hidden ? undefined : newPassword.value
     });
+    if (result.requiresNewPassword) {
+      showPasswordChange(true);
+      dailyStatus.textContent = "请设置自己的新密码，至少 8 个字符。";
+      newPassword.focus();
+      return;
+    }
+    if (!changePasswordFields.hidden) showPasswordChange(false);
     passwordInput.value = "";
     practiceRecords = null;
     practiceRecordsRequest = null;
@@ -1250,8 +1276,6 @@ const playerEditor = document.querySelector("#player-editor");
 const playerProfile = document.querySelector("#edit-player");
 const playerRanking = document.querySelector("#player-ranking");
 const playerRecords = document.querySelector("#player-records");
-const resetPasswordForm = document.querySelector("#reset-password");
-const resetPasswordSection = document.querySelector("#player-reset");
 const adminNote = document.querySelector("#admin-note");
 playerProfile.elements.avatar.replaceChildren(...Array.from(avatarInput.options, option => option.cloneNode(true)));
 let adminPlayers = [];
@@ -1264,7 +1288,6 @@ function currentPlayer() {
 
 async function loadPlayers(keepId) {
   const request = ++adminRequest;
-  clearPasswordForm();
   playerChoice.disabled = playerEditor.hidden = true;
   adminNote.textContent = "正在查找玩家…";
   const q = playerSearch.querySelector("input").value;
@@ -1283,13 +1306,7 @@ async function loadPlayers(keepId) {
   }
 }
 
-function clearPasswordForm() {
-  resetPasswordForm.reset();
-  resetPasswordSection.open = false;
-}
-
 async function showPlayer() {
-  clearPasswordForm();
   const player = currentPlayer();
   const request = ++adminRequest;
   playerEditor.hidden = true;
@@ -1336,8 +1353,7 @@ async function moderate(change, confirmation) {
     await apiRequest("/api/admin/update", { id: player.id, ...change });
     if (change.action === "reset-password") {
       if (!adminPanel.open || currentPlayer()?.id !== player.id) return;
-      clearPasswordForm();
-      adminNote.textContent = `已重置「${player.username}」的密码，成绩已保留。请用新密码重新登录。`;
+      adminNote.textContent = `已重置「${player.username}」的密码，成绩已保留。初始密码为 abc00000，首次登录需改密。`;
       return;
     }
     loadPracticeRecords();
@@ -1360,7 +1376,6 @@ managePlayers.addEventListener("click", () => {
 document.querySelector("#admin-close").addEventListener("click", () => adminPanel.close());
 adminPanel.addEventListener("close", () => {
   adminRequest++;
-  clearPasswordForm();
   adminPlayers = [];
   playerChoice.replaceChildren();
   playerRecords.replaceChildren();
@@ -1376,17 +1391,11 @@ playerProfile.addEventListener("submit", event => {
   moderate({ action: "profile", username, avatar: playerProfile.elements.avatar.value },
     `确认更新「${currentPlayer().username}」的资料？之后请用「${username}」登录，历史榜单也会同步更新。`);
 });
-resetPasswordForm.addEventListener("submit", event => {
-  event.preventDefault();
+document.querySelector("#reset-password").addEventListener("click", () => {
   const player = currentPlayer();
   if (!player || player.admin) return;
-  const password = resetPasswordForm.elements.password.value;
-  if (password !== resetPasswordForm.elements.repeat.value) {
-    adminNote.textContent = "两次输入的密码不一致。";
-    return;
-  }
-  moderate({ action: "reset-password", username: player.username, password },
-    `确认重置「${player.username}」的密码？所有设备都将退出登录，原有成绩和排名会保留。`);
+  moderate({ action: "reset-password", username: player.username },
+    `确认将「${player.username}」的密码重置为 abc00000？所有设备都会退出，成绩和排名保留。首次登录需改密。`);
 });
 playerRanking.addEventListener("click", () => {
   const player = currentPlayer();

@@ -38,6 +38,8 @@ export async function getAccount(request, db) {
   `).bind(await digest(token), Date.now()).first();
 }
 
+export const RESET_PASSWORD = 'abc00000';
+
 export async function hashPassword(password) {
   if (typeof password !== 'string' || Array.from(password).length < MIN_PASSWORD_LENGTH || encoder.encode(password).length > 72) return null;
   return bcrypt.hash(password, PASSWORD_COST);
@@ -50,7 +52,7 @@ async function issueSession(db, account) {
     db.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').bind(now),
     db.prepare(`
       INSERT INTO account_sessions (token_hash, user_id, expires_at)
-      SELECT ?, id, ? FROM accounts WHERE id = ? AND password_hash = ?
+      SELECT ?, id, ? FROM accounts WHERE id = ? AND password_hash = ? AND must_change_password = 0
     `).bind(await digest(token), now + SESSION_SECONDS * 1000, account.id, account.password_hash)
   ]);
   if (!(inserted.changes ?? inserted.meta?.changes)) return response({ error: '密码已变更，请重新登录。' }, 401);
@@ -124,6 +126,18 @@ export async function accountApi(request, env) {
   const account = await db.prepare('SELECT * FROM accounts WHERE normalized_name = ?').bind(normalized).first();
   const matched = await bcrypt.compare(password, account?.password_hash || DUMMY_HASH);
   if (!matched || !account) return response({ error: '用户名或密码不正确。' }, 401);
+  if (account.must_change_password) {
+    if (input.newPassword === undefined) return response({ requiresNewPassword: true });
+    if (input.newPassword === password) return response({ error: '请设置与初始密码不同的新密码。' }, 400);
+    const hash = await hashPassword(input.newPassword);
+    if (!hash) return response({ error: '新密码至少 8 个字符且最多 72 字节。' }, 400);
+    const changed = await db.prepare(`
+      UPDATE accounts SET password_hash = ?, must_change_password = 0
+      WHERE id = ? AND password_hash = ? AND must_change_password = 1 RETURNING id
+    `).bind(hash, account.id, account.password_hash).first();
+    if (!changed) return response({ error: '密码已变更，请重新登录。' }, 409);
+    account.password_hash = hash;
+  }
   await db.prepare('DELETE FROM account_limits WHERE bucket = ?').bind(`account:${normalized}`).run();
   return issueSession(db, account);
 }

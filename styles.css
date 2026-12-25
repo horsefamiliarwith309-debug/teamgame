@@ -380,5 +380,6 @@ a { color: inherit; }
   -webkit-text-stroke: .17em #131313;
   filter: drop-shadow(0 0 1px white) drop-shadow(0 3px 0 white) drop-shadow(0 -3px 0 white) drop-shadow(3px 0 0 white) drop-shadow(-3px 0 0 white);
 }
-#player-reset { margin: 12px 0; border-block: 1px solid #b6d6eb; }
-#player-reset summary { padding: 12px 0; cursor: pointer; font-weight: 750; color: #13577f; }
+#change-password-fields { display: grid; gap: 8px; }
+#change-password-fields label { display: grid; gap: 4px; }
+#reset-password { margin-block: 8px; }
