@@ -145,8 +145,8 @@ a { color: inherit; }
 .selection.valid { border-color: #fff1a0; background: #ffe47740; box-shadow: inset 0 0 0 1px #fff2ca; }
 .selection.hint { border-style: dashed; animation: pulse .6s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity: .55; } to { opacity: 1; } }
-.game-overlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: safe center; overflow: auto; padding: 12px; background: rgba(24, 66, 112, .45); }
-.game-overlay.is-hidden { display: none; }
+.game-overlay { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; place-items: safe center; overflow: auto; padding: 12px; background: rgba(24, 66, 112, .45); }
+
 .overlay-card { width: min(100%, 250px); padding: 24px 16px; text-align: center; border: 3px solid #795424; border-radius: 14px; background: var(--cream); box-shadow: 0 5px 0 #574522; }
 .overlay-card h2 { margin: 0; font-size: clamp(21px, 6cqw, 28px); font-weight: 850; }
 .overlay-card p { margin: 10px 0 20px; color: #4c5f51; font-size: 13px; line-height: 1.55; }

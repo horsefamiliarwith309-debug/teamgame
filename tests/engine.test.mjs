@@ -29,6 +29,14 @@ for (let seed = 1; seed <= 50; seed++) {
   assert.ok(first.solution.some(step => step.cellIds.length >= 4));
 
   let board = first.board;
+  // Rectangles whose edges pass exactly through a tile center exclude that tile.
+  const left = seed % BOARD_COLUMNS;
+  const top = seed % BOARD_ROWS;
+  for (const offset of [0, 0.49, 0.5, 0.51]) {
+    const selection = { left: left + offset, top: top + offset, bottom: top + 3 + offset, right: left + 2 + offset };
+    const expected = board.filter(apple => apple.active && isInside(apple, selection));
+    assert.deepEqual(inspectSelection(board, selection).apples, expected);
+  }
   let cleared = 0;
   for (const step of first.solution) {
     const inspected = inspectSelection(board, step.selection);

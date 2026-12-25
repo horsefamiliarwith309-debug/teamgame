@@ -17,7 +17,7 @@ async function records(db, account, now) {
         SELECT user_id, score, recorded_at,
           ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY score DESC, recorded_at) AS personal_rank
         FROM practice_records
-        WHERE excluded = 0 AND (? IS NULL OR day = ?)
+        WHERE excluded = 0 ${forDay ? 'AND day = ?' : ''}
       ), ranked AS (
         SELECT username, avatar, score, user_id,
           ROW_NUMBER() OVER (ORDER BY score DESC, recorded_at, user_id) AS rank,
@@ -27,7 +27,7 @@ async function records(db, account, now) {
       )
       SELECT username, avatar, score, rank, total, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
-    `).bind(forDay, forDay, account?.id ?? '').all();
+    `).bind(...(forDay ? [forDay] : []), account?.id ?? '').all();
     const myRank = results.find(row => row.isMe) ?? null;
     const top = results[0];
     return {

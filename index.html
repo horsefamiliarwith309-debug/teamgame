@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=22">
+    <link rel="stylesheet" href="styles.css?v=23">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -52,7 +52,7 @@
         </div>
         <div class="board-frame">
           <div class="board" id="board" role="application" tabindex="-1" aria-label="数字棋盘" aria-describedby="keyboard-help"></div>
-          <div class="game-overlay is-hidden" id="overlay" role="dialog" aria-labelledby="overlay-title">
+          <div class="game-overlay" id="overlay" hidden role="dialog" aria-labelledby="overlay-title">
             <div class="overlay-card">
               <h2 id="overlay-title" tabindex="-1"></h2>
               <p id="overlay-copy"></p>
@@ -155,7 +155,7 @@
       </div>
       <dl class="summary-stats"></dl>
     </template>
-    <script src="engine.js?v=13"></script>
+    <script src="engine.js?v=14"></script>
     <dialog id="admin-panel" class="daily-card admin-panel" aria-labelledby="admin-title">
       <header class="daily-nav"><h2 id="admin-title">玩家管理</h2>
         <button type="button" id="admin-close">关闭</button>
@@ -180,6 +180,6 @@
         </section>
       </div>
     </dialog>
-    <script src="app.js?v=19"></script>
+    <script src="app.js?v=20"></script>
   </body>
 </html>

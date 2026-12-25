@@ -227,15 +227,34 @@ function isInside(apple, selection) {
         centerX > selection.left && centerX < selection.right;
 }
 function inspectSelection(board, selection) {
-    const apples = board.filter((apple) => apple.active && isInside(apple, selection));
-    return {
-        apples,
-        count: apples.length,
-        sum: apples.reduce((total, apple) => total + apple.value, 0)
-    };
+    const apples = [];
+    let sum = 0;
+    const { left, right, top, bottom } = selection;
+    const firstRow = Math.max(0, Math.floor(top + 0.5));
+    const firstColumn = Math.max(0, Math.floor(left + 0.5));
+    const lastRow = Math.min(BOARD_ROWS, Math.ceil(bottom - 0.5));
+    const lastColumn = Math.min(BOARD_COLUMNS, Math.ceil(right - 0.5));
+    if (board.length !== BOARD_ROWS * BOARD_COLUMNS || board[0]?.column !== 0 ||
+        board[BOARD_COLUMNS]?.row !== 1 || ![top, right, bottom, left].every(Number.isFinite)) {
+        for (const apple of board) {
+            if (apple.active && isInside(apple, selection)) {
+                apples.push(apple);
+                sum += apple.value;
+            }
+        }
+    } else {
+        for (let row = firstRow; row < lastRow; row++) {
+            for (let column = firstColumn; column < lastColumn; column++) {
+                const apple = board[row * BOARD_COLUMNS + column];
+                if (!apple.active) continue;
+                apples.push(apple);
+                sum += apple.value;
+            }
+        }
+    }
+    return { apples, count: apples.length, sum };
 }
-function clearSelection(board, selection) {
-    const inspected = inspectSelection(board, selection);
+function clearSelection(board, selection, inspected = inspectSelection(board, selection)) {
     if (inspected.sum !== TARGET_SUM)
         return { board, cleared: 0 };
     const ids = new Set(inspected.apples.map((apple) => apple.id));

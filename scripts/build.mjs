@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 
 const project = new URL('../', import.meta.url);
@@ -16,13 +17,17 @@ const files = {
   '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/assets/lobby.jpg': ['assets/lobby.jpg', 'image/jpeg', true],
+  '/assets/ready.m4a': ['assets/ready.m4a', 'audio/mp4', true],
+  '/assets/start.m4a': ['assets/start.m4a', 'audio/mp4', true],
   '/assets/clear.m4a': ['assets/clear.m4a', 'audio/mp4', true],
   '/assets/background.m4a': ['assets/background.m4a', 'audio/mp4', true],
   '/LICENSE': ['LICENSE', 'text/plain; charset=utf-8']
 };
-const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type, binary = false]]) =>
-  [path, { body: await readFile(new URL(file, project), binary ? 'base64' : 'utf8'), type, binary }]
-)));
+const assets = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([path, [file, type, binary = false]]) => {
+  const bytes = await readFile(new URL(file, project));
+  const etag = '"' + createHash('sha256').update(bytes).digest('hex') + '"';
+  return [path, { body: bytes.toString(binary ? 'base64' : 'utf8'), type, binary, etag }];
+})));
 
 const entry = `import { dailyApi } from './server/daily.mjs';
 import { accountApi } from './server/account.mjs';
@@ -30,6 +35,7 @@ import { practiceApi } from './server/practice.mjs';
 import { adminApi } from './server/admin.mjs';
 
 const assets = ${JSON.stringify(assets)};
+const decoded = new Map();
 
 export default { async fetch(request, env) {
   const url = new URL(request.url);
@@ -42,10 +48,17 @@ export default { async fetch(request, env) {
     const asset = Object.hasOwn(assets, path) ? assets[path] : null;
     if (!asset) return new Response(null, { status: 404 });
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 405 });
-    const body = asset.binary ? Uint8Array.from(atob(asset.body), byte => byte.charCodeAt(0)) : asset.body;
+    if (request.headers.get('if-none-match') === asset.etag) {
+      return new Response(null, { status: 304, headers: { etag: asset.etag } });
+    }
+    if (asset.binary && !decoded.has(path)) {
+      decoded.set(path, Uint8Array.from(atob(asset.body), byte => byte.charCodeAt(0)));
+    }
+    const body = asset.binary ? decoded.get(path) : asset.body;
     const headers = {
       'content-type': asset.type,
-      'cache-control': 'no-cache',
+      'cache-control': asset.binary ? 'public, max-age=86400' : 'no-cache',
+      etag: asset.etag,
       'referrer-policy': 'same-origin',
       'x-content-type-options': 'nosniff'
     };
