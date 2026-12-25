@@ -2,6 +2,7 @@ const {
   BOARD_COLUMNS,
   BOARD_ROWS,
   ROUND_SECONDS,
+  READY_MS,
   clearSelection,
   createSolvableBoard,
   findAvailableMove,
@@ -34,6 +35,9 @@ const practiceRecordsPanel = document.querySelector("#practice-records-panel");
 const practiceRecordsContent = document.querySelector("#practice-records-content");
 const practiceRecordsLogin = document.querySelector("#practice-records-login");
 const resultStats = document.querySelector("#result-stats");
+const roundCue = document.querySelector("#round-cue");
+const cueLabel = document.querySelector("#cue-label");
+let cueTimeout;
 const roundView = document.querySelector("#round-view");
 const lobby = document.querySelector("#lobby");
 const lobbyBest = document.querySelector("#lobby-best");
@@ -275,7 +279,33 @@ function renderSelection() {
   return inspected;
 }
 
+function prepareRound(delayMs) {
+  if (!delayMs) {
+    setStatus("playing");
+    return;
+  }
+  settings.open = false;
+  setStatus("ready");
+  roundCue.hidden = false;
+  cueLabel.textContent = "准备";
+  const readyUntil = Date.now() + delayMs;
+  function start() {
+    const left = readyUntil - Date.now();
+    if (left > 0) {
+      cueLabel.textContent = "开始";
+      cueTimeout = setTimeout(start, left);
+      return;
+    }
+    if (mode === "practice") deadline = Date.now() + remainingMs;
+    else remainingMs = Math.max(0, deadline - Date.now());
+    setStatus("playing");
+  }
+  cueTimeout = setTimeout(start, Math.max(0, delayMs - 400));
+}
+
 function setStatus(nextStatus) {
+  clearTimeout(cueTimeout);
+  roundCue.hidden = true;
   status = nextStatus;
   clearTimeout(clockTimeout);
   if (status === "playing") clockTimeout = setTimeout(tickRound, Math.min(250, remainingMs));
@@ -353,7 +383,7 @@ function beginRound() {
   renderBoard();
   renderTimer();
   setFeedback("拖动框选数字，凑成 10 就能消除。");
-  setStatus("playing");
+  prepareRound(READY_MS);
   window.scrollTo(0, 0);
 }
 
@@ -412,7 +442,8 @@ function resetScoreLabel() {
 
 function vibrateClear(chain) {
   if (document.hidden || vibrationLevel === "关" || typeof navigator.vibrate !== "function") return;
-  const strong = chain >= 6 ? [65, 25, 42, 22, 30] : chain >= 2 ? [55, 25, 32] : 55;
+  // The web API controls pulse length and spacing in milliseconds.
+  const strong = chain >= 6 ? [650, 70, 420, 60, 300] : chain >= 2 ? [550, 65, 320] : 550;
   navigator.vibrate(vibrationLevel === "轻" ? 22 : strong);
 }
 
@@ -844,7 +875,7 @@ function restoreDaily(attempt) {
     value: Number(digit), active: digit !== "0"
   })) };
   remainingMs = attempt.remainingMs;
-  deadline = Date.now() + remainingMs;
+  deadline = Date.now() + remainingMs + (attempt.readyMs ?? 0);
   renderBoard();
   renderTimer();
 }
@@ -857,7 +888,7 @@ function playDaily(attempt) {
   panelRequest++;
   attempt.leaderScore = dailyData?.leaderboard[0]?.score ?? 0;
   restoreDaily(attempt);
-  setStatus("playing");
+  prepareRound(attempt.readyMs);
   window.scrollTo(0, 0);
 }
 

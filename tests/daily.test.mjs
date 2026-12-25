@@ -86,9 +86,16 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(started.attempt.board, secondPlayer.attempt.board);
   assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_attempts').get().n, 2);
 
-  now += 1000;
   const selection = globalThis.FruitBoxEngine.findAvailableMove(decodeBoard(started.attempt.board));
   const move = { roundId: start.roundId, revision: 0, selection };
+  assert.equal(started.attempt.readyMs, 2000);
+  now += 1999;
+  const early = await (await api('/move', alice, move)).json();
+  assert.equal(early.accepted, false);
+  assert.equal(early.attempt.readyMs, 1);
+  assert.equal(early.attempt.remainingMs, 90_000);
+  assert.equal(early.attempt.playedMs, 0);
+  now += 1001;
   const invalid = await (await api('/move', alice, { ...move, selection: { top: 0, bottom: 1, left: 0, right: 1 }, score: 160 })).json();
   assert.equal(invalid.accepted, false);
   assert.equal(invalid.attempt.score, 0);
@@ -103,7 +110,7 @@ test('daily attempts share one board, survive reload and prevent duplicate resul
   assert.equal(recovered.attempt.board, saved.board);
   assert.equal(recovered.leaderboard.length, 0);
 
-  now = dailyTime + 89_999;
+  now = dailyTime + 2000 + 89_999;
   const lastMillisecond = await (await api('', alice)).json();
   assert.equal(lastMillisecond.attempt.status, 'playing');
   assert.equal(lastMillisecond.attempt.remainingMs, 1);

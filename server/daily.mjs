@@ -1,7 +1,7 @@
 import '../engine.js';
 import { getAccount } from './account.mjs';
 
-const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, nextCombo, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
+const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
 const ROUND_MS = ROUND_SECONDS * 1000;
 const ROUND_WINDOW_MS = 12 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
@@ -53,8 +53,9 @@ function attemptView(attempt, now) {
     sinceClearMs: attempt.last_score_at === null ? null : now - attempt.last_score_at,
     board: finished ? null : attempt.board,
     durationMs: attempt.expires_at - attempt.started_at,
-    remainingMs: finished ? 0 : Math.max(0, attempt.expires_at - now),
-    playedMs: Math.min(attempt.finished_at ?? now, attempt.expires_at) - attempt.started_at,
+    readyMs: Math.max(0, attempt.started_at - now),
+    remainingMs: finished ? 0 : attempt.expires_at - Math.max(now, attempt.started_at),
+    playedMs: Math.max(0, Math.min(attempt.finished_at ?? now, attempt.expires_at) - attempt.started_at),
     elapsedMs: (attempt.last_score_at ?? attempt.expires_at) - attempt.started_at
   };
 }
@@ -170,8 +171,9 @@ async function startAttempt(db, roundId, account, body, now) {
   const existing = await getAttempt(db, roundId, account.id);
   if (existing) return json({ attempt: attemptView(existing, now) });
   const board = await getDayBoard(db, roundId);
-  const startedAt = Date.now();
-  if (dailyWindow(startedAt).roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
+  const requestedAt = Date.now();
+  const startedAt = requestedAt + READY_MS;
+  if (dailyWindow(requestedAt).roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
   await db.prepare(`
     INSERT OR IGNORE INTO daily_attempts (day, user_id, nickname, avatar, board, started_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -195,7 +197,7 @@ async function recordMove(db, userId, body, now) {
   }
   const attempt = await getAttempt(db, roundId, userId);
   if (!attempt) return json({ error: '请先开始每日挑战。' }, 404);
-  if (attempt.finished_at !== null || now >= attempt.expires_at || revision !== attempt.revision) {
+  if (now < attempt.started_at || attempt.finished_at !== null || now >= attempt.expires_at || revision !== attempt.revision) {
     return json({ attempt: attemptView(attempt, now), accepted: false });
   }
   const result = clearSelection(decodeBoard(attempt.board), selection);
