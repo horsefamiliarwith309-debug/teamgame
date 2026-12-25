@@ -1,3 +1,4 @@
+import { createRankCache } from './rank-cache.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -33,6 +34,7 @@ export function openDatabase(filename) {
   }
 
   return {
+    rankCache: createRankCache(sqlite),
     close: () => sqlite.close(),
     prepare(sql) {
       const statement = sqlite.prepare(sql);

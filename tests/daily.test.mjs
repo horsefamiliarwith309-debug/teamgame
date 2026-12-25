@@ -1,3 +1,4 @@
+import { createRankCache } from '../server/rank-cache.mjs';
 import { weeklyGoal } from '../server/records.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -36,6 +37,7 @@ function database() {
       run: async () => statement.run(...values)
     }; } };
   } };
+  DB.rankCache = createRankCache(sqlite);
   return { DB, sqlite };
 }
 
@@ -504,6 +506,7 @@ test('weekly picks use Beijing dates, top five distinct days, ties, exclusions a
   assert.equal(settled.report.awards.peak.value, 135);
   assert.equal(settled.report.awards.gain.value, 114);
   env.sqlite.prepare('UPDATE accounts SET unranked=1 WHERE id=?').run(me);
+  env.DB.rankCache.invalidate(); // Direct fixture write bypasses adminApi.
   assert.equal((await get(previous)).total, 1);
   assert.equal((await get(previous)).report.rounds, 6);
   assert.equal((await get(previous)).mine, null);
@@ -626,4 +629,62 @@ test('only admins see aggregate activity, with Beijing day boundaries and unique
   assert.equal(data.scores.expert, 2);
   assert.equal(data.scores.average, 120);
   assert.ok(!JSON.stringify(data).includes(id));
+});
+
+test('ranking queries are shared across viewers without sharing identity, picks or goals', async t => {
+  let now = dailyTime;
+  t.mock.method(Date, 'now', () => now);
+  const env = database();
+  t.after(() => env.sqlite.close());
+  const alice = await account(env, '第一玩家');
+  const bob = await account(env, '第二玩家');
+  const round = '2026-12-23T12';
+  env.sqlite.prepare('INSERT INTO daily_boards VALUES (?, ?)').run(round, '');
+  env.sqlite.prepare(`
+    INSERT INTO daily_attempts (day, user_id, nickname, avatar, board, score, started_at, expires_at)
+    SELECT ?, id, username, avatar, '', CASE WHEN username = '第一玩家' THEN 120 ELSE 100 END, 0, 90000 FROM accounts
+  `).run(round);
+  env.sqlite.exec(`
+    INSERT INTO practice_records (user_id, day, score, recorded_at)
+    SELECT user_id, '2026-12-24', score, 0 FROM daily_attempts
+  `);
+  const queries = t.mock.method(env.DB, 'prepare');
+  const count = fragment => queries.mock.calls.filter(c => c.arguments[0].includes(fragment)).length;
+  async function view(cookie) {
+    const read = async path => (await dailyApi(request('/api/daily' + path, cookie), env)).json();
+    const day = await read('?round=' + round);
+    const weekly = await read('/weekly');
+    const honors = await read('/honors');
+    const practice = await (await practiceApi(request('/api/practice', cookie), env)).json();
+    for (const data of [day, weekly, honors, practice]) {
+      assert.doesNotMatch(JSON.stringify(data), /"user_id"|"breakdown"/);
+    }
+    return { day, weekly, practice };
+  }
+  const [first, second, guest] = await Promise.all([alice, bob, null].map(view));
+  for (const [index, viewer] of [first, second, guest].entries()) {
+    const rank = [1, 2, undefined][index];
+    for (const board of [viewer.day, viewer.weekly, viewer.practice.today, viewer.practice.history]) {
+      assert.equal((board.myRank || board.mine)?.rank, rank);
+      assert.equal(board.leaderboard.find(row => row.isMe)?.rank, rank);
+    }
+  }
+  assert.equal(first.weekly.mine.picks['2026-12-23'], '120');
+  assert.equal(second.weekly.mine.picks['2026-12-23'], '100');
+  assert.equal(second.weekly.mine.goal.rank, 1);
+  assert.equal(first.weekly.mine.goal.rank, null);
+  assert.equal(guest.weekly.mine, null);
+  assert.equal(guest.day.replayBoard, null);
+  assert.equal(count('WITH results AS'), 1);
+  assert.equal(count('WITH eligible AS'), 1);
+  assert.equal(count('WITH scores AS'), 2);
+  assert.equal(count('WITH days AS'), 1);
+  assert.equal(count('SUM(score) AS points'), 1);
+  now += 30000;
+  await view(null);
+  assert.equal(count('WITH days AS'), 2);
+  assert.equal(count('SUM(score) AS points'), 1);
+  now += 30000;
+  await view(null);
+  assert.equal(count('SUM(score) AS points'), 2);
 });

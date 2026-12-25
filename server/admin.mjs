@@ -85,6 +85,7 @@ export async function adminApi(request, env) {
     .bind(admin.id, id, ['profile', 'reset-password'].includes(action) ? action : action + (exclude ? ':exclude' : ':restore'),
       ['daily', 'practice'].includes(action) ? day : null, Date.now()));
   await db.batch(changes);
+  if (action !== 'reset-password') db.rankCache?.invalidate();
   if (['daily', 'practice', 'player'].includes(action)) {
     // Removing or restoring a rival can also change settled crown counts.
     const { results } = await db.prepare(`
@@ -97,6 +98,7 @@ export async function adminApi(request, env) {
       if (!achievements.some(item => item.earned && item.name === profile.title)) {
         await db.prepare('UPDATE player_profiles SET title = NULL WHERE user_id = ? AND title = ?')
           .bind(profile.id, profile.title).run();
+        db.rankCache?.invalidate();
       }
     }
   }

@@ -1,3 +1,5 @@
+import { cached } from './rank-cache.mjs';
+
 // Round keys begin with the Beijing calendar date, including legacy archives.
 const DAY = 86400000;
 function shift(day, offset) {
@@ -28,14 +30,14 @@ export function weeklyGoal(picks, today, rival, limit) {
 
 export async function weekly(db, account, today, now, requested, summaryOnly = false) {
   const current = monday(today);
-  const { results } = summaryOnly ? { results: [] } : await db.prepare(`
+  const { results } = summaryOnly ? { results: [] } : await cached(db, 'daily:weeks:' + current, now, 60000, async () => db.prepare(`
     SELECT DISTINCT date(substr(day,1,10), '-6 days', 'weekday 1') AS week
     FROM daily_boards WHERE day < ? ORDER BY week DESC
-  `).bind(current).all();
+  `).bind(current).all());
   const weeks = [current, ...results.map(row => row.week)];
   const week = weeks.includes(requested) ? requested : current;
   const end = shift(week, 7);
-  const { results: rows } = await db.prepare(`
+  const { results: rows } = await cached(db, 'daily:week:' + week, now, 30000, async () => db.prepare(`
     WITH days AS (
       SELECT user_id, substr(day,1,10) AS date, MAX(score) AS best
       FROM daily_attempts WHERE day >= ? AND day < ? AND score > 0 AND excluded = 0
@@ -52,33 +54,27 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
         RANK() OVER (ORDER BY score DESC, peak DESC) AS rank, COUNT(*) OVER () AS total,
         ROW_NUMBER() OVER (ORDER BY score DESC, peak DESC, user_id) AS place
       FROM totals JOIN accounts ON accounts.id = user_id WHERE unranked = 0
-    ), rival AS (
-      SELECT rank, score, peak FROM ranked
-      WHERE rank < (SELECT rank FROM ranked WHERE user_id = ?)
-      ORDER BY rank DESC LIMIT 1
     )
     SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
-      nickname, avatar, score, days, rank, total, place, user_id = ? AS isMe,
-      CASE WHEN user_id = ? THEN breakdown END AS picks,
-      (SELECT rank FROM rival) AS aheadRank, (SELECT score FROM rival) AS aheadScore,
-      (SELECT peak FROM rival) AS aheadPeak
-    FROM ranked WHERE place <= ? OR isMe ORDER BY place
-  `).bind(week, end, now, account?.id ?? '', account?.id ?? '', account?.id ?? '', summaryOnly ? 1 : 50).all();
-  const mine = rows.find(row => row.isMe);
-  const picks = mine ? Object.fromEntries(mine.picks.split(',').map(pair => pair.split('='))) : {};
-  const rival = mine?.aheadRank ? { rank: mine.aheadRank, score: mine.aheadScore, peak: mine.aheadPeak } : null;
+      nickname, avatar, score, days, rank, total, user_id, peak, breakdown
+    FROM ranked ORDER BY place
+  `).bind(week, end, now).all());
+  const mine = account && rows.find(row => row.user_id === account.id);
+  const picks = mine ? Object.fromEntries(mine.breakdown.split(',').map(pair => pair.split('='))) : {};
+  // RANK() is the first position in a tie. The preceding row is the next higher score group.
+  const rival = mine?.rank > 1 ? rows[mine.rank - 2] : null;
   const { BOARD_COLUMNS, BOARD_ROWS } = globalThis.FruitBoxEngine;
   const goal = mine && week === current ? weeklyGoal(picks, today, rival, BOARD_COLUMNS * BOARD_ROWS) : null;
-  const active = week !== current && await db.prepare(`
+  const active = week !== current && await cached(db, 'daily:active:' + week, now, 30000, async () => db.prepare(`
     SELECT 1 FROM daily_attempts JOIN accounts ON accounts.id = user_id
     WHERE day >= ? AND day < ? AND finished_at IS NULL AND expires_at > ?
       AND excluded = 0 AND unranked = 0 LIMIT 1
-  `).bind(week, end, now).first();
+  `).bind(week, end, now).first());
   return {
-    ...(!summaryOnly && { report: await weeklyReport(db, week, end, now) }),
+    ...(!summaryOnly && { report: await cached(db, 'daily:report:' + week, now, 60000, () => weeklyReport(db, week, end, now)) }),
     week, weeks, settled: week !== current && !active, total: rows[0]?.total ?? 0,
-    leaderboard: rows.filter(row => row.place <= 50).map(({ nickname, avatar, title, score, days, rank, isMe }) =>
-      ({ nickname, avatar, title, score, days, rank, isMe })),
+    leaderboard: rows.slice(0, summaryOnly ? 1 : 50).map(({ nickname, avatar, title, score, days, rank, user_id }) =>
+      ({ nickname, avatar, title, score, days, rank, isMe: Number(account?.id === user_id) })),
     mine: mine ? { rank: mine.rank, score: mine.score, picks, goal } : null
   };
 }

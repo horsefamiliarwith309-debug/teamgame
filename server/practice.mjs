@@ -1,3 +1,4 @@
+import { cached, personalize } from './rank-cache.mjs';
 import { getAccount } from './account.mjs';
 import { beijingDay, decodeBoard, isSelection } from './daily.mjs';
 
@@ -12,7 +13,8 @@ function json(data, status = 200) {
 async function records(db, account, now) {
   const day = beijingDay(now);
   async function leaderboard(forDay) {
-    const { results } = await db.prepare(`
+    const key = 'practice:' + (forDay ? day : 'history');
+    const { results } = await cached(db, key, now, 30000, async () => db.prepare(`
       WITH scores AS (
         SELECT user_id, score, recorded_at,
           ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY score DESC, recorded_at) AS personal_rank
@@ -25,15 +27,15 @@ async function records(db, account, now) {
         FROM scores JOIN accounts ON accounts.id = scores.user_id
         WHERE personal_rank = 1 AND accounts.unranked = 0
       )
-      SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title, username, avatar, score, rank, total, user_id = ? AS isMe
-      FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
-    `).bind(...(forDay ? [forDay] : []), account?.id ?? '').all();
-    const myRank = results.find(row => row.isMe) ?? null;
+      SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title, username, avatar, score, rank, total, user_id
+      FROM ranked ORDER BY rank
+    `).bind(...(forDay ? [day] : [])).all());
+    const { myRank, leaderboard } = personalize(results, account);
     const top = results[0];
     return {
       personal: myRank?.score ?? 0,
       global: top ? { username: top.username, avatar: top.avatar, score: top.score } : null,
-      myRank, total: top?.total ?? 0, leaderboard: results.filter(row => row.rank <= 50)
+      myRank, total: top?.total ?? 0, leaderboard
     };
   }
   const [today, history] = await Promise.all([leaderboard(day), leaderboard(null)]);
@@ -92,6 +94,7 @@ async function finishRun(db, account, body, now) {
     `).bind(beijingDay(now), score, now, run.id, score),
     db.prepare('UPDATE practice_runs SET final_score = ? WHERE id = ? AND final_score IS NULL').bind(score, run.id)
   ]);
+  db.rankCache?.invalidate('practice');
   return json(await records(db, account, now));
 }
 

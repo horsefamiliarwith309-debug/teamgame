@@ -1,3 +1,4 @@
+import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
 import { weekly, personal } from './records.mjs';
 import { getAccount } from './account.mjs';
@@ -77,17 +78,17 @@ async function getDayBoard(db, day) {
 }
 
 async function getDaily(db, window, account, now, requested, lobby = false) {
-  const historical = lobby ? { results: [] } : await db.prepare(`
+  const historical = lobby ? { results: [] } : await cached(db, 'daily:archive:' + window.roundId, now, 60000, async () => db.prepare(`
     SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
     FROM daily_boards AS board
     LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
     WHERE board.day < ? AND EXISTS (SELECT 1 FROM daily_attempts AS attempt WHERE attempt.day = board.day)
     ORDER BY board.day DESC
-  `).bind(window.roundId).all();
+  `).bind(window.roundId).all());
   const roundId = historical.results.some(round => round.roundId === requested) ? requested : window.roundId;
   const [attempt, ranks] = await Promise.all([
     account ? getAttempt(db, roundId, account.id) : null,
-    db.prepare(`
+    cached(db, 'daily:round:' + roundId, now, 15000, async () => db.prepare(`
       WITH results AS (
         SELECT user_id, nickname, avatar, score, started_at,
           COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
@@ -103,12 +104,12 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
         FROM results
       )
       SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
-        nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id = ? AS isMe
-      FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
-    `).bind(roundId, now, account?.id ?? '').all()
+        nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id
+      FROM ranked ORDER BY rank
+    `).bind(roundId, now).all())
   ]);
   const view = attemptView(attempt, now);
-  const myRank = ranks.results.find(row => row.isMe) ?? null;
+  const { myRank, leaderboard } = personalize(ranks.results, account, lobby ? 0 : 50);
   const rankedCount = ranks.results[0]?.total ?? 0;
   const stats = (lobby || (account && !view && roundId === window.roundId))
     ? await weekly(db, account, window.day, now, null, true) : null;
@@ -135,13 +136,13 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
     account: account ? { username: account.username, avatar: account.avatar, title: account.title, isAdmin: Boolean(account.isAdmin) } : null,
     attempt: view,
     excluded: Boolean(attempt && (attempt.excluded || account?.unranked)),
-    leaderboard: ranks.results.filter(row => row.rank <= 50),
+    leaderboard,
     myRank, rankedCount
   });
 }
 
 async function getHonors(db, window, now) {
-  const { results } = await db.prepare(`
+  const { results } = await cached(db, 'daily:honors:' + window.roundId, now, 60000, async () => db.prepare(`
     WITH eligible AS (
       SELECT day, user_id, nickname, avatar, score, started_at,
         COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
@@ -181,7 +182,7 @@ async function getHonors(db, window, now) {
     SELECT category, nickname, avatar, count, rank,
       (SELECT title FROM player_profiles WHERE user_id = places.user_id) AS title
     FROM places WHERE rank <= 50 ORDER BY rank
-  `).bind(window.roundId, now).all();
+  `).bind(window.roundId, now).all());
   return json({
     crowns: results.filter(entry => entry.category === 'crowns'),
     tails: results.filter(entry => entry.category === 'tails'),
@@ -201,6 +202,8 @@ async function startAttempt(db, roundId, account, body, now) {
     INSERT OR IGNORE INTO daily_attempts (day, user_id, nickname, avatar, board, started_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).bind(roundId, account.id, account.username, account.avatar, board, startedAt, startedAt + ROUND_MS).run();
+  // An active attempt cannot enter the rankings before the 60s cache
+  // lifetime ends, unless it finishes early (invalidated in recordMove).
   return json({ attempt: attemptView(await getAttempt(db, roundId, account.id), Date.now()) });
 }
 
@@ -251,6 +254,7 @@ async function recordMove(db, userId, body, now) {
     RETURNING *
   `).bind(board, score, selections.length, now, finished ? now : null, combo, peak, roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
+  if (finished) db.rankCache?.invalidate('daily');
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }
 
@@ -304,6 +308,7 @@ export async function dailyApi(request, env) {
       INSERT INTO player_profiles (user_id, title) VALUES (?, ?)
       ON CONFLICT(user_id) DO UPDATE SET title = excluded.title
     `).bind(account.id, title).run();
+    env.DB.rankCache?.invalidate();
     return json({ title });
   }
   if (url.pathname === '/api/daily/activity') {
