@@ -15,6 +15,8 @@ const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
+  '/records.js': ['records.js', 'application/javascript; charset=utf-8'],
+  '/share.js': ['share.js', 'application/javascript; charset=utf-8'],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/assets/lobby.jpg': ['assets/lobby.jpg', 'image/jpeg', true],
   '/assets/ready.m4a': ['assets/ready.m4a', 'audio/mp4', true],

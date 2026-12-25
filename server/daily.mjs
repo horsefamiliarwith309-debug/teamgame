@@ -1,4 +1,5 @@
 import '../engine.js';
+import { weekly, personal } from './records.mjs';
 import { getAccount } from './account.mjs';
 
 const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
@@ -41,6 +42,7 @@ function attemptView(attempt, now) {
   if (!attempt) return null;
   const finished = attempt.finished_at !== null || now >= attempt.expires_at;
   return {
+    startedAt: attempt.started_at,
     day: attempt.day.slice(0, 10),
     roundId: attempt.day,
     status: finished ? 'finished' : 'playing',
@@ -190,27 +192,42 @@ export function isSelection(selection) {
 }
 
 async function recordMove(db, userId, body, now) {
-  const { roundId, revision, selection } = body;
+  const { roundId, revision, startedAt } = body;
+  // One atomic replay for a short backlog. Old clients submit a single selection.
+  const selections = body.selections ?? [body.selection];
   if (typeof roundId !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:00|12)$/.test(roundId)
-      || !Number.isSafeInteger(revision) || revision < 0 || !isSelection(selection)) {
+      || !Number.isSafeInteger(revision) || revision < 0 || !Array.isArray(selections)
+      || !selections.length || selections.length > 12 || !selections.every(item => item && isSelection(item))) {
     return json({ error: '选择范围无效。' }, 400);
   }
   const attempt = await getAttempt(db, roundId, userId);
   if (!attempt) return json({ error: '请先开始每日挑战。' }, 404);
+  if (startedAt != null && startedAt !== attempt.started_at) return json({ error: '对局已变更，请重新进入。' }, 409);
   if (now < attempt.started_at || attempt.finished_at !== null || now >= attempt.expires_at || revision !== attempt.revision) {
     return json({ attempt: attemptView(attempt, now), accepted: false });
   }
-  const result = clearSelection(decodeBoard(attempt.board), selection);
-  if (!result.cleared) return json({ attempt: attemptView(attempt, now), accepted: false });
-  const board = result.board.map(cell => cell.active ? cell.value : 0).join('');
-  const score = attempt.score + result.cleared;
-  const combo = nextCombo(attempt.combo, now - attempt.last_score_at);
+  let cells = decodeBoard(attempt.board);
+  let score = attempt.score;
+  let combo = attempt.combo;
+  let peak = attempt.max_combo;
+  let last = attempt.last_score_at;
+  for (const selection of selections) {
+    const result = clearSelection(cells, selection);
+    if (!result.cleared) return json({ attempt: attemptView(attempt, now), accepted: false });
+    cells = result.board;
+    score += result.cleared;
+    // A batch can span multiple streaks. A client may break a streak, never extend the clock.
+    combo = selection.breakCombo ? 1 : nextCombo(combo, now - last);
+    peak = Math.max(peak, combo);
+    last = now;
+  }
+  const board = cells.map(cell => cell.active ? cell.value : 0).join('');
   const updated = await db.prepare(`
-    UPDATE daily_attempts SET board = ?, score = ?, revision = revision + 1, last_score_at = ?, finished_at = ?,
+    UPDATE daily_attempts SET board = ?, score = ?, revision = revision + ?, last_score_at = ?, finished_at = ?,
       combo = ?, max_combo = MAX(max_combo, ?)
     WHERE day = ? AND user_id = ? AND revision = ? AND finished_at IS NULL AND expires_at > ?
     RETURNING *
-  `).bind(board, score, now, score === BOARD_SIZE ? now : null, combo, combo, roundId, userId, revision, now).first();
+  `).bind(board, score, selections.length, now, score === BOARD_SIZE ? now : null, combo, peak, roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }
@@ -224,6 +241,12 @@ export async function dailyApi(request, env) {
     return getHonors(env.DB, window, now);
   }
   const account = await getAccount(request, env.DB);
+  if (request.method === 'GET' && url.pathname === '/api/daily/weekly') {
+    return json(await weekly(env.DB, account, window.day, now, url.searchParams.get('week')));
+  }
+  if (request.method === 'GET' && url.pathname === '/api/daily/personal') {
+    return json(await personal(env.DB, account, window, now));
+  }
   if (request.method === 'GET' && url.pathname === '/api/daily') {
     return getDaily(env.DB, window, account, now, url.searchParams.get('round'));
   }

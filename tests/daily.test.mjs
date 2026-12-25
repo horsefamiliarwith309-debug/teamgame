@@ -383,3 +383,97 @@ test('only assigned admins can edit players and reversibly exclude scores across
   env.sqlite.exec('DELETE FROM game_admins');
   assert.equal((await api('players', root)).status, 403);
 });
+
+test('weak connection batches are atomic, retry-safe and bound to the original deadline', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = dailyTime;
+  t.mock.method(Date, 'now', () => now);
+  const cookie = await account(env, '重连玩家');
+  const roundId = dailyWindow(now).roundId;
+  const send = (path, body) => dailyApi(request('/api/daily/' + path, cookie, body), env);
+  const { attempt } = await (await send('start', { roundId })).json();
+  const { clearSelection, findAvailableMove } = globalThis.FruitBoxEngine;
+  let board = decodeBoard(attempt.board);
+  const selections = [];
+  for (let i = 0; i < 3; i++) {
+    const move = findAvailableMove(board);
+    selections.push(move);
+    board = clearSelection(board, move).board;
+  }
+  selections[2].breakCombo = true;
+  const batch = { roundId, revision: 0, startedAt: attempt.startedAt, selections };
+  now = attempt.startedAt + 500;
+  assert.equal((await send('move', { ...batch, startedAt: now })).status, 409);
+  const invalid = await (await send('move', { ...batch, selections: [selections[0], selections[0]] })).json();
+  assert.equal(invalid.accepted, false);
+  assert.equal(invalid.attempt.revision, 0);
+  const saved = await (await send('move', batch)).json();
+  assert.equal(saved.accepted, true);
+  assert.equal(saved.attempt.revision, 3);
+  assert.equal(saved.attempt.maxCombo, 2);
+  assert.equal(saved.attempt.combo, 1);
+  assert.equal(saved.attempt.score, board.filter(cell => !cell.active).length);
+  const duplicate = await (await send('move', batch)).json();
+  assert.equal(duplicate.accepted, false);
+  assert.deepEqual(duplicate.attempt, saved.attempt);
+  now = attempt.startedAt + 90000;
+  const late = await (await send('move', { ...batch, revision: 3, selections: [findAvailableMove(board)] })).json();
+  assert.equal(late.accepted, false);
+  assert.equal(late.attempt.status, 'finished');
+  assert.equal(late.attempt.score, saved.attempt.score);
+});
+
+test('weekly picks use Beijing dates, top five distinct days, ties, exclusions and history', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = Date.parse('2026-12-27T23:59:59+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const session = await account(env, '周榜玩家');
+  await account(env, '同分玩家');
+  const [me, other] = env.sqlite.prepare('SELECT id FROM accounts ORDER BY rowid').all().map(row => row.id);
+  function insert(round, id, score, expires = now - 1, excluded = 0) {
+    env.sqlite.prepare('INSERT OR IGNORE INTO daily_boards VALUES (?, ?)').run(round, '');
+    env.sqlite.prepare(`INSERT INTO daily_attempts
+      (day, user_id, nickname, avatar, board, score, started_at, expires_at, max_combo, excluded)
+      VALUES (?, ?, '玩家', '🐱', '', ?, ?, ?, 7, ?)`).run(round, id, score, expires - 90000, expires, excluded);
+  }
+  const get = (path, cookie = session) => dailyApi(request('/api/daily/' + path, cookie), env).then(r => r.json());
+  insert('2026-12-20T12', me, 160);
+  for (const id of [me, other]) {
+    for (let day = 21; day <= 26; day++) insert('2026-12-' + day + 'T00', id, day);
+  }
+  insert('2026-12-26T12', me, 25);
+  insert('2026-12-27T00', me, 140, now - 1, 1);
+  insert('2026-12-27T12', me, 135, now + 2000);
+  env.sqlite.prepare("INSERT INTO practice_records(day,user_id,score,recorded_at) VALUES ('2026-12-27',?,110,?)").run(me, now);
+  const week = await get('weekly');
+  assert.equal(week.week, '2026-12-21');
+  assert.equal(week.mine.score, 120);
+  assert.equal(Object.keys(week.mine.picks).length, 5);
+  assert.deepEqual(week.leaderboard.map(row => row.rank), [1, 1]);
+  assert.equal(week.leaderboard[1].score, 120);
+  const publicWeek = await get('weekly', null);
+  assert.equal(publicWeek.mine, null);
+  assert.ok(publicWeek.leaderboard.every(row => !row.picks && !row.user_id));
+  const personal = await get('personal');
+  assert.equal(personal.daily.days, 7);
+  assert.equal(personal.daily.rounds, 8);
+  assert.equal(personal.daily.best, 160);
+  assert.equal(personal.daily.combo, 7);
+  assert.equal(personal.daily.average, 23.7);
+  assert.equal(personal.practice.best, 110);
+  assert.equal((await get('personal', null)).account, null);
+  now += 1000;
+  assert.equal((await get('weekly')).week, '2026-12-28');
+  const previous = 'weekly?week=2026-12-21';
+  assert.equal((await get(previous)).settled, false);
+  now += 2000;
+  const settled = await get(previous);
+  assert.equal(settled.settled, true);
+  assert.equal(settled.mine.score, 233);
+  assert.equal(settled.mine.rank, 1);
+  env.sqlite.prepare('UPDATE accounts SET unranked=1 WHERE id=?').run(me);
+  assert.equal((await get(previous)).total, 1);
+  assert.equal((await get(previous)).mine, null);
+});

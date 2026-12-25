@@ -168,6 +168,14 @@ function localTodayBest() {
   return day === practiceDay() ? Number(score) || 0 : 0;
 }
 
+function guestPracticeDays() {
+  let days;
+  try { days = JSON.parse(readLocal("practice-days")); } catch {}
+  if (!days || typeof days !== "object" || Array.isArray(days)) days = {};
+  if (localTodayBest()) days[practiceDay()] = localTodayBest();
+  return days;
+}
+
 function myTodayBest() {
   if (!practiceRecords?.account) return localTodayBest();
   return practiceRecords.day === practiceDay() ? practiceRecords.today.personal : 0;
@@ -377,6 +385,8 @@ function setStatus(nextStatus) {
   const playing = status === "playing";
   // Expose the result controls before any work on the game grid.
   const finished = status === "complete" || status === "timeup";
+  const details = document.querySelector("#practice-details");
+  details.hidden = document.querySelector("#practice-share").hidden = !finished;
   practiceSummary.hidden = practiceResultRecords.hidden = !finished;
   overlayCopy.hidden = status !== "paused";
   if (finished) {
@@ -384,6 +394,7 @@ function setStatus(nextStatus) {
     overlayAction.textContent = "再来一局";
     overlayTitle.textContent = status === "complete" ? "全部清除！" : "本局结算";
     finishPractice();
+    details.scrollTop = 0;
   }
   if (!playing) {
     drag = null;
@@ -426,6 +437,7 @@ function renderTimer() {
 function beginRound() {
   prepareSound();
   if (mode === "daily") history.replaceState(null, "", location.pathname);
+  syncNotice();
   mode = "practice";
   dailyAttempt = null;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
@@ -565,11 +577,11 @@ function togglePause() {
 
 async function apiRequest(path, body) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7000);
+  const timeout = setTimeout(() => controller.abort(), path === "/api/daily/move" ? 2400 : 7000);
   const options = { cache: "no-store", signal: controller.signal };
   if (body) {
     options.method = "POST";
-    if (path === "/api/practice/finish") options.keepalive = true;
+    if (path === "/api/practice/finish" || path === "/api/daily/move") options.keepalive = true;
     options.headers = { "content-type": "application/json" };
     options.body = JSON.stringify(body);
   }
@@ -580,7 +592,7 @@ async function apiRequest(path, body) {
     }
     const data = await response.json();
     if (!response.ok) {
-      throw new Error(data.error || "暂时无法连接，请重试。");
+      throw Object.assign(new Error(data.error || "暂时无法连接，请重试。"), { status: response.status });
     }
     return data;
   } finally { clearTimeout(timeout); }
@@ -754,6 +766,11 @@ function finishPractice() {
   if (run && score > 0) syncPracticeResult(run);
   const high = score > myTodayBest();
   if (!practiceRecords?.account) {
+    if (score > 0) {
+      const days = guestPracticeDays();
+      days[practiceDay()] = Math.max(days[practiceDay()] || 0, score);
+      writeLocal("practice-days", JSON.stringify(Object.fromEntries(Object.entries(days).sort().slice(-14))));
+    }
     if (high) writeLocal(todayScoreKey, `${practiceDay()}:${score}`);
     localHistoryBest = Math.max(localHistoryBest, score);
     writeLocal(bestScoreKey, String(localHistoryBest));
@@ -962,7 +979,7 @@ function updateDailyCountdown() {
   if (label.textContent !== clock) label.textContent = clock;
 }
 
-async function openDaily({ roundId } = {}) {
+async function openDaily({ roundId, syncError } = {}) {
   const fromRound = status === "playing";
   settings.open = false;
   mode = "daily";
@@ -988,8 +1005,24 @@ async function openDaily({ roundId } = {}) {
     dailyData = data;
     if (!selectedPastRound()) history.replaceState(null, "", "?daily=1");
     dailyClockOffset = data.serverNow - Date.now();
+    const saved = data.attempt && savedDaily(data.attempt);
+    if (saved && !syncError && data.attempt.status === "playing") {
+      playDaily(data.attempt);
+      return;
+    }
     renderDailyPanel(data);
-    if (fromRound && !dailySummary.hidden) dailyResultTitle.focus();
+    if (syncError) {
+      dailyStatus.textContent = syncError;
+    } else if (saved) {
+      if (saved.score > data.attempt.score) {
+        dailyStatus.textContent = `截止前服务器确认了 ${data.attempt.score} 分，另有 ${saved.score - data.attempt.score} 分未同步。`;
+      }
+      writeLocal(queueKey(data.attempt), null);
+    }
+    if (fromRound && !dailySummary.hidden) {
+      dailyResultTitle.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
   } catch {
     if (requestId !== panelRequest) return;
     dailyStatus.textContent = "每日挑战暂时无法连接，请刷新重试。";
@@ -1022,58 +1055,159 @@ function playDaily(attempt) {
     return;
   }
   panelRequest++;
+  history.replaceState(null, "", "?daily=1&round=" + encodeURIComponent(attempt.roundId));
   attempt.leaderScore = dailyData?.leaderboard[0]?.score ?? 0;
+  syncNotice();
   restoreDaily(attempt);
+  recoverDaily(attempt, savedDaily(attempt));
   prepareRound(attempt.readyMs);
   window.scrollTo(0, 0);
 }
 
+const dailySync = document.querySelector("#daily-sync");
+function syncNotice(message = "") {
+  dailySync.hidden = !message;
+  dailySync.textContent = message;
+}
+function queueKey(attempt) {
+  return `daily-pending:${attempt.roundId}:${attempt.startedAt}:${attempt.nickname}`;
+}
+function persistDaily(base = dailyAttempt) {
+  const key = queueKey(base);
+  const value = pendingDailyMoves.length ? {
+    revision: base.revision, board: base.board, moves: pendingDailyMoves,
+    score: pendingDailyMoves.at(-1).score
+  } : null;
+  writeLocal(key, value && JSON.stringify(value));
+}
+function savedDaily(attempt) {
+  try {
+    const saved = JSON.parse(readLocal(queueKey(attempt)));
+    if (Array.isArray(saved?.moves) && saved.moves.length <= TOTAL_APPLES / 2) return saved;
+  } catch { /* Ignore malformed local data. */ }
+  return null;
+}
+
+// A lost response may already have committed some moves. Only replay the
+// suffix if the confirmed board matches the corresponding local snapshot.
+function matchesPrefix(attempt, base, moves) {
+  const n = attempt.revision - base.revision;
+  return n >= 0 && n <= moves.length && (n ? moves[n - 1]?.after : base.board) === attempt.board;
+}
+function recoverDaily(attempt, saved) {
+  if (!saved) return;
+  try {
+    if (!matchesPrefix(attempt, saved, saved.moves)) throw new Error();
+    const suffix = saved.moves.slice(attempt.revision - saved.revision);
+    let board = game.board;
+    for (const item of suffix) {
+      const result = clearSelection(board, item.selection);
+      if (!result.cleared || encodeBoard(result.board) !== item.after) throw new Error();
+      board = result.board;
+    }
+    game = { board };
+    score = TOTAL_APPLES - board.filter(cell => cell.active).length;
+    pendingDailyMoves = suffix;
+    renderBoard();
+    persistDaily();
+    if (suffix.length) dailySave = saveDailyMoves(suffix);
+  } catch {
+    writeLocal(queueKey(attempt), null);
+    syncNotice("对局有变化，已恢复服务器进度");
+  }
+}
+function encodeBoard(board) {
+  return board.map(cell => cell.active ? cell.value : 0).join("");
+}
 function submitDailyMove(selection, result) {
-  pendingDailyMoves.push(selection);
+  const breakCombo = lastClearAt === null || nextCombo(combo, performance.now() - lastClearAt) === 1;
+  pendingDailyMoves.push({
+    selection: { ...selection, breakCombo }, after: encodeBoard(result.board), score: score + result.cleared
+  });
   game = { board: result.board };
   score += result.cleared;
+  persistDaily();
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
   if (!dailySave) dailySave = saveDailyMoves(pendingDailyMoves);
   celebrateClear();
 }
 
+function waitForConnection(delay) {
+  return new Promise(resolve => {
+    function done() {
+      clearTimeout(timer);
+      window.removeEventListener("online", done);
+      resolve();
+    }
+    const timer = setTimeout(done, delay);
+    window.addEventListener("online", done, { once: true });
+  });
+}
+
 async function saveDailyMoves(queue) {
+  // Keep syncing this attempt in the background if the player returns home.
+  let base = dailyAttempt;
+  const until = deadline;
+  const active = () => queue === pendingDailyMoves && dailyAttempt !== null;
+  let failures = 0;
+  const warning = setTimeout(() => {
+    if (active() && !failures && queue.length) syncNotice("成绩同步中…");
+  }, 650);
   try {
-    while (queue.length) {
-      const { roundId, revision, leaderScore } = dailyAttempt;
-      const { attempt, accepted } = await apiRequest("/api/daily/move", {
-        roundId, revision, selection: queue[0]
-      });
+    while (queue.length && queue === pendingDailyMoves) {
+      const { roundId, startedAt, revision, leaderScore } = base;
+      let response;
+      try {
+        response = await apiRequest("/api/daily/move", {
+          roundId, startedAt, revision, selections: queue.slice(0, 12).map(item => item.selection)
+        });
+      } catch (error) {
+        if (queue !== pendingDailyMoves) return;
+        const rejected = error.status >= 400 && error.status < 500 && error.status !== 429;
+        if (rejected || Date.now() >= until) {
+          if (active()) openDaily({ roundId, syncError: rejected ? error.message : null });
+          return;
+        }
+        if (active()) syncNotice(`网络不稳，已确认 ${base.score} 分 · 正在重试`);
+        const delay = 250 * 2 ** Math.min(failures++, 3);
+        const left = until - Date.now();
+        await waitForConnection(Math.min(delay, left < 3000 ? 300 : 2000, Math.max(0, left)));
+        continue;
+      }
       if (queue !== pendingDailyMoves) return;
+      const { attempt } = response;
       if (attempt.status === "finished") {
+        if (!active()) return;
         rankBoard = "today";
         openDaily({ roundId });
         return;
       }
-      if (!accepted) {
+      if (attempt.revision <= revision || !matchesPrefix(attempt, base, queue)) {
+        if (!active()) return;
         queue.length = 0;
-        drag = null;
-        keyboardRange = null;
+        drag = keyboardRange = null;
         restoreDaily({ ...attempt, leaderScore });
+        persistDaily();
+        syncNotice("对局有变化，已恢复服务器进度");
         return;
       }
-      dailyAttempt = { ...attempt, leaderScore };
-      queue.shift();
+      queue.splice(0, attempt.revision - revision);
+      base = { ...attempt, leaderScore };
+      if (active()) dailyAttempt = base;
+      persistDaily(base);
+      failures = 0;
     }
-  } catch {
-    if (queue === pendingDailyMoves) openDaily();
+    if (active()) syncNotice();
   } finally {
+    clearTimeout(warning);
     if (queue === pendingDailyMoves) dailySave = null;
   }
 }
 
-async function goHome() {
+function goHome() {
   settings.open = false;
-  if (dailySave) {
-    setStatus("leaving");
-    await dailySave;
-  }
+  syncNotice();
   panelRequest++;
   dailyAttempt = null;
   mode = "practice";
@@ -1460,6 +1594,7 @@ function tickRound() {
     rememberResult(practiceRun, deadline);
   }
   if (!document.hidden || !remainingMs) renderTimer();
+  if (!remainingMs && mode === "daily" && dailySave) syncNotice("时间到，正在核对得分…");
   if (remainingMs > 0 || (mode === "daily" && dailySave)) {
     const delay = document.hidden ? 1000 : 250;
     clockTimeout = setTimeout(tickRound, remainingMs > 0 ? Math.min(delay, remainingMs) : delay);
@@ -1478,7 +1613,10 @@ function checkExpiry() {
   if (status === "playing" && Date.now() >= deadline) tickRound();
 }
 
-window.addEventListener("online", retryPendingResults);
+window.addEventListener("online", () => {
+  retryPendingResults();
+  if (status === "daily-menu" && !dailyData && !dailyRefresh.disabled) dailyRefresh.click();
+});
 window.addEventListener("pageshow", checkExpiry);
 window.addEventListener("pagehide", checkExpiry);
 setInterval(() => {
