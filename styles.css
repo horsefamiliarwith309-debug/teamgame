@@ -545,3 +545,50 @@ a { color: inherit; }
   .daily-summary .summary-stats > div { padding: 3px 1px; }
   .daily-round-picker { margin-bottom: 6px; padding-block: 3px; }
 }
+
+.personal-tabs { margin-top: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.achievements { display: grid; gap: 7px; }
+.achievement {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  text-align: left;
+  border: 1px solid #a7cfe8;
+  border-radius: 12px;
+  padding: 10px;
+  background: #fff;
+  color: #174765;
+}
+.achievement span:first-child { font-size: 24px; text-align: center; }
+.achievement strong, .achievement small { display: block; }
+.achievement strong { font-size: 15px; }
+.achievement small { margin-top: 3px; font-size: 12px; }
+.achievement b { padding: 6px 10px; border-radius: 16px; background: #d6f1ff; font-size: 13px; }
+.achievement[aria-pressed="true"] { border-color: #dfad4d; background: #fff6d8; }
+.achievement[aria-pressed="true"] b { color: #65431b; background: #ffdc7d; }
+.achievement:disabled { color: #526d7c; border-color: #d2e1e8; background: #edf4f7; cursor: default; }
+.achievement:disabled b { background: transparent; }
+.achievement:disabled span:first-child { filter: grayscale(1); }
+.rank-name .rank-title-badge {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #754611;
+  background: #ffe8ae;
+}
+.podium-place .rank-title-badge { margin-inline: auto; }
+.weekly-report { margin-bottom: 14px; }
+.record-line progress { width: 45%; accent-color: #218aba; }
+#report-details { padding: 0 14px; }
+#report-details > strong { display: block; padding-bottom: 12px; color: #754611; }
+#report-details .record-line { font-size: 14px; }
+#report-details .record-line span { min-width: 0; overflow-wrap: anywhere; }
+#report-details .record-line :is(b, strong) { white-space: nowrap; }
+#report-format { margin-left: auto; }

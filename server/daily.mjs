@@ -102,7 +102,8 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
           LAG(elapsedMs) OVER (ORDER BY ${RANK_ORDER}) AS aheadMs
         FROM results
       )
-      SELECT nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id = ? AS isMe
+      SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
+        nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
     `).bind(roundId, now, account?.id ?? '').all()
   ]);
@@ -131,7 +132,7 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
     pastRounds: historical.results,
     nextAt: window.nextAt,
     serverNow: now,
-    account: account ? { username: account.username, avatar: account.avatar, isAdmin: Boolean(account.isAdmin) } : null,
+    account: account ? { username: account.username, avatar: account.avatar, title: account.title, isAdmin: Boolean(account.isAdmin) } : null,
     attempt: view,
     excluded: Boolean(attempt && (attempt.excluded || account?.unranked)),
     leaderboard: ranks.results.filter(row => row.rank <= 50),
@@ -168,16 +169,18 @@ async function getHonors(db, window, now) {
         FROM eligible
       ) WHERE attendance = 1
     ), totals AS (
-      SELECT category, nickname, avatar,
+      SELECT category, user_id, nickname, avatar,
         COUNT(*) OVER (PARTITION BY category, user_id) AS count,
         ROW_NUMBER() OVER (PARTITION BY category, user_id ORDER BY day DESC) AS latest
       FROM awards
     ), places AS (
-      SELECT category, nickname, avatar, count,
+      SELECT category, user_id, nickname, avatar, count,
         ROW_NUMBER() OVER (PARTITION BY category ORDER BY count DESC, nickname ASC) AS rank
       FROM totals WHERE latest = 1
     )
-    SELECT category, nickname, avatar, count, rank FROM places WHERE rank <= 50 ORDER BY rank
+    SELECT category, nickname, avatar, count, rank,
+      (SELECT title FROM player_profiles WHERE user_id = places.user_id) AS title
+    FROM places WHERE rank <= 50 ORDER BY rank
   `).bind(window.roundId, now).all();
   return json({
     crowns: results.filter(entry => entry.category === 'crowns'),
@@ -277,7 +280,7 @@ export async function dailyApi(request, env) {
   if (request.method === 'GET' && url.pathname === '/api/daily') {
     return getDaily(env.DB, window, account, now, url.searchParams.get('round'));
   }
-  if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move'].includes(url.pathname)) {
+  if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move', '/api/daily/title', '/api/daily/activity'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);
   }
   if (!account) return json({ error: '请先登录再参加每日挑战。' }, 401);
@@ -289,5 +292,27 @@ export async function dailyApi(request, env) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: '请求格式无效。' }, 400); }
   if (!body || typeof body !== 'object') return json({ error: '请求格式无效。' }, 400);
+  if (url.pathname === '/api/daily/title') {
+    const { title } = body;
+    if (title !== null) {
+      const { achievements } = await personal(env.DB, account, window, now);
+      if (!achievements.some(item => item.name === title && item.earned)) {
+        return json({ error: '尚未解锁该称号。' }, 403);
+      }
+    }
+    await env.DB.prepare(`
+      INSERT INTO player_profiles (user_id, title) VALUES (?, ?)
+      ON CONFLICT(user_id) DO UPDATE SET title = excluded.title
+    `).bind(account.id, title).run();
+    return json({ title });
+  }
+  if (url.pathname === '/api/daily/activity') {
+    if (!['card', 'report', 'retry', 'gap'].includes(body.kind)) return json({ error: '无效事件。' }, 400);
+    await env.DB.prepare(`
+      INSERT INTO activity_counts (day, kind) VALUES (?, ?)
+      ON CONFLICT(day, kind) DO UPDATE SET hits = hits + 1
+    `).bind(window.day, body.kind).run();
+    return json({ ok: true });
+  }
   return url.pathname.endsWith('/start') ? startAttempt(env.DB, window.roundId, account, body, now) : recordMove(env.DB, account.id, body, now);
 }

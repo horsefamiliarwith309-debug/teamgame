@@ -15,6 +15,7 @@ const resetSql = await readFile(new URL('../drizzle/0002_archive_reset_round.sql
 const adminSql = await readFile(new URL('../drizzle/0003_player_management.sql', import.meta.url), 'utf8');
 const comboSql = await readFile(new URL('../drizzle/0004_daily_combo.sql', import.meta.url), 'utf8');
 const resetPasswordSql = await readFile(new URL('../drizzle/0005_reset_password.sql', import.meta.url), 'utf8');
+const profileSql = await readFile(new URL('../drizzle/0006_player_profiles.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -26,6 +27,7 @@ function database() {
   sqlite.exec(adminSql);
   sqlite.exec(comboSql);
   sqlite.exec(resetPasswordSql);
+  sqlite.exec(profileSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -332,7 +334,10 @@ test('only assigned admins can edit players and reversibly exclude scores across
   const history = () => daily('?round=' + day);
   assert.equal((await history()).myRank.nickname, '新玩家');
   assert.equal((await daily('/honors')).crowns[0].nickname, '新玩家');
+  await dailyApi(request('/api/daily/title', user, { title: '初出茅庐' }), env);
+  assert.equal((await history()).myRank.title, '初出茅庐');
   assert.equal((await update(move)).status, 200);
+  assert.equal((await daily('/personal')).account.title, null);
   assert.equal((await history()).myRank, null);
   assert.equal((await history()).attempt.score, 30);
   assert.equal((await daily('/honors')).crowns.length, 0);
@@ -451,6 +456,14 @@ test('weekly picks use Beijing dates, top five distinct days, ties, exclusions a
   const week = await get('weekly');
   assert.equal(week.week, '2026-12-21');
   assert.equal(week.mine.score, 120);
+  assert.equal(week.report.rounds, 13);
+  assert.equal(week.report.points, 307);
+  assert.equal(week.report.awards.peak.value, 26);
+  assert.equal(week.report.awards.peak.tied, 2);
+  assert.equal(week.report.awards.days.value, 6);
+  assert.equal(week.report.awards.gain.value, 5);
+  assert.equal(week.report.awards.range.value, 5);
+  assert.ok(!JSON.stringify(week.report).includes(me));
   assert.equal(Object.keys(week.mine.picks).length, 5);
   assert.deepEqual(week.leaderboard.map(row => row.rank), [1, 1]);
   assert.equal(week.leaderboard[1].score, 120);
@@ -464,6 +477,20 @@ test('weekly picks use Beijing dates, top five distinct days, ties, exclusions a
   assert.equal(personal.daily.combo, 7);
   assert.equal(personal.daily.average, 23.7);
   assert.equal(personal.practice.best, 110);
+  assert.equal(personal.achievements.length, 12);
+  assert.ok(personal.achievements.find(x => x.name === '风雨无阻').earned);
+  assert.ok(personal.achievements.find(x => x.name === '完美主义者').earned);
+  const equip = (title, cookie = session) => dailyApi(request('/api/daily/title', cookie, { title }), env);
+  assert.equal((await equip('初出茅庐', null)).status, 401);
+  assert.equal((await equip('行云流水')).status, 403);
+  assert.equal((await equip('自定义')).status, 403);
+  assert.equal((await equip('风雨无阻')).status, 200);
+  assert.equal((await get('personal')).account.title, '风雨无阻');
+  assert.equal((await get('weekly')).leaderboard.find(x => x.isMe).title, '风雨无阻');
+  assert.equal((await get('honors')).regulars.find(x => x.title).title, '风雨无阻');
+  assert.equal((await (await practiceApi(request('/api/practice', session), env)).json()).history.myRank.title, '风雨无阻');
+  assert.equal((await equip(null)).status, 200);
+  assert.equal((await get('personal')).account.title, null);
   assert.equal((await get('personal', null)).account, null);
   now += 1000;
   assert.equal((await get('weekly')).week, '2026-12-28');
@@ -474,8 +501,11 @@ test('weekly picks use Beijing dates, top five distinct days, ties, exclusions a
   assert.equal(settled.settled, true);
   assert.equal(settled.mine.score, 233);
   assert.equal(settled.mine.rank, 1);
+  assert.equal(settled.report.awards.peak.value, 135);
+  assert.equal(settled.report.awards.gain.value, 114);
   env.sqlite.prepare('UPDATE accounts SET unranked=1 WHERE id=?').run(me);
   assert.equal((await get(previous)).total, 1);
+  assert.equal((await get(previous)).report.rounds, 6);
   assert.equal((await get(previous)).mine, null);
 });
 
@@ -555,4 +585,45 @@ test('lobby shows live round, personal target and confirmed dead end, replay is 
   assert.equal((await api('/weekly', alice)).mine.goal, null);
   assert.equal((await api('/start', alice, { roundId })).attempt.score, 154);
   assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM practice_records').get().n, 0);
+});
+
+test('only admins see aggregate activity, with Beijing day boundaries and unique active accounts', async t => {
+  let now = dailyTime - 86400000;
+  t.mock.method(Date, 'now', () => now);
+  const env = database();
+  t.after(() => env.sqlite.close());
+  const admin = await account(env, '管理人员');
+  const id = env.sqlite.prepare('SELECT id FROM accounts').get().id;
+  env.sqlite.prepare('INSERT INTO game_admins VALUES (?)').run(id);
+  const overview = session => adminApi(request('/api/admin/overview', session), env);
+  const event = (session, kind) => dailyApi(request('/api/daily/activity', session, { kind }), env);
+  await event(admin, 'card');
+  now = dailyTime;
+  const player = await account(env, '新人玩家');
+  assert.equal((await overview(null)).status, 403);
+  assert.equal((await overview(player)).status, 403);
+  assert.equal((await event(null, 'card')).status, 401);
+  assert.equal((await event(player, 'unknown')).status, 400);
+  await event(player, 'card');
+  await event(player, 'card');
+  await event(player, 'report');
+  for (const day of ['2026-12-23', '2026-12-24']) {
+    env.sqlite.prepare('INSERT INTO practice_records (day,user_id,score,recorded_at) VALUES (?,?,90,?)').run(day,id,now);
+  }
+  env.sqlite.prepare("INSERT INTO daily_boards VALUES ('2026-12-24T00','')").run();
+  env.sqlite.prepare(`
+    INSERT INTO daily_attempts (day,user_id,nickname,avatar,board,score,started_at,expires_at)
+    SELECT '2026-12-24T00',id,username,avatar,'',120,?,? FROM accounts
+  `).run(now - 91000, now - 1000);
+  const data = await (await overview(admin)).json();
+  assert.deepEqual(data.accounts, { total: 2, joined: 1 });
+  assert.deepEqual(data.events, { card: 2, report: 1 });
+  assert.deepEqual(data.trend, { '2026-12-23': 1, '2026-12-24': 2 });
+  assert.equal(data.active, 2);
+  assert.equal(data.returning, 1);
+  assert.equal(data.daily.morning, 2);
+  assert.equal(data.daily.afternoon, 0);
+  assert.equal(data.scores.expert, 2);
+  assert.equal(data.scores.average, 120);
+  assert.ok(!JSON.stringify(data).includes(id));
 });

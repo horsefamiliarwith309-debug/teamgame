@@ -198,7 +198,7 @@ let lobbyNextFetch = 0;
 
 function goalText(goal) {
   if (!goal) return "";
-  if (goal.rank) return `本场 ${goal.points} 分可冲周榜第 ${goal.rank} 名`;
+  if (goal.rank) return `本场 ${goal.points} 分可冲本周第 ${goal.rank} 名`;
   return goal.points === 2 ? "本场得分即可增加周积分" : `本场 ${goal.points} 分起可提高周积分`;
 }
 
@@ -228,7 +228,7 @@ function drawLobby() {
   }
   if (lobbyWeek.hidden) return;
   const mine = data.week;
-  lobbyWeek.firstElementChild.textContent = mine ? `周榜第 ${mine.rank} 名 · ${mine.score} 分` : `本周 ${data.participants} 人上榜`;
+  lobbyWeek.firstElementChild.textContent = mine ? `本周累计第 ${mine.rank} 名 · ${mine.score} 分` : `本周 ${data.participants} 人上榜`;
   const message = mine && !done ? goalText(mine.goal) : "";
   lobbyWeek.lastElementChild.textContent = message || (mine
     ? `已计 ${Object.keys(mine.picks).length}/5 天` : `榜首 ${data.leader} 分`);
@@ -740,6 +740,11 @@ async function apiRequest(path, body) {
   } finally { clearTimeout(timeout); }
 }
 
+function countActivity(kind) {
+  // Best effort only. Reporting must never block gameplay or score recovery.
+  apiRequest("/api/daily/activity", { kind }).catch(() => {});
+}
+
 function loadPracticeRecords() {
   if (practiceRecordsRequest) return practiceRecordsRequest;
   const request = apiRequest("/api/practice")
@@ -1001,6 +1006,7 @@ function rankEntry(entry, onPodium, daily = rankBoard === "today") {
     rankText("strong", "rank-name", entry.nickname),
     rankText("strong", "rank-score", daily ? `${entry.score} 分` : `${entry.count} 次`)
   );
+  if (entry.title) row.querySelector(".rank-name").append(rankText("small", "rank-title-badge", entry.title));
   if (onPodium) row.setAttribute("aria-label", `第 ${entry.rank} 名 ${entry.nickname}`);
   return row;
 }
@@ -1161,6 +1167,7 @@ async function openDaily({ roundId, syncError, resume } = {}) {
       dailyStatus.textContent = syncError;
     } else if (saved) {
       if (saved.score > data.attempt.score) {
+        countActivity("gap");
         dailyStatus.textContent = `截止前服务器确认了 ${data.attempt.score} 分，另有 ${saved.score - data.attempt.score} 分未同步。`;
       }
       writeLocal(queueKey(data.attempt), null);
@@ -1319,6 +1326,7 @@ async function saveDailyMoves(queue) {
         continue;
       }
       if (queue !== pendingDailyMoves) return;
+      if (failures) countActivity("retry");
       const { attempt } = response;
       if (attempt.status === "finished") {
         if (!active()) { refreshLobby(true); return; }

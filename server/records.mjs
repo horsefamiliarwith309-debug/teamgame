@@ -57,7 +57,8 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
       WHERE rank < (SELECT rank FROM ranked WHERE user_id = ?)
       ORDER BY rank DESC LIMIT 1
     )
-    SELECT nickname, avatar, score, days, rank, total, place, user_id = ? AS isMe,
+    SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
+      nickname, avatar, score, days, rank, total, place, user_id = ? AS isMe,
       CASE WHEN user_id = ? THEN breakdown END AS picks,
       (SELECT rank FROM rival) AS aheadRank, (SELECT score FROM rival) AS aheadScore,
       (SELECT peak FROM rival) AS aheadPeak
@@ -74,9 +75,10 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
       AND excluded = 0 AND unranked = 0 LIMIT 1
   `).bind(week, end, now).first();
   return {
+    ...(!summaryOnly && { report: await weeklyReport(db, week, end, now) }),
     week, weeks, settled: week !== current && !active, total: rows[0]?.total ?? 0,
-    leaderboard: rows.filter(row => row.place <= 50).map(({ nickname, avatar, score, days, rank, isMe }) =>
-      ({ nickname, avatar, score, days, rank, isMe })),
+    leaderboard: rows.filter(row => row.place <= 50).map(({ nickname, avatar, title, score, days, rank, isMe }) =>
+      ({ nickname, avatar, title, score, days, rank, isMe })),
     mine: mine ? { rank: mine.rank, score: mine.score, picks, goal } : null
   };
 }
@@ -90,6 +92,15 @@ export async function personal(db, account, window, now) {
       MAX(max_combo) AS combo, ROUND(AVG(CASE WHEN day >= ? THEN score END), 1) AS average
     FROM daily_attempts WHERE user_id = ? AND excluded = 0 AND (finished_at IS NOT NULL OR expires_at <= ?)
   `).bind(from, account.id, now).first();
+  const streak = await db.prepare(`
+    WITH dates AS (
+      SELECT DISTINCT substr(day,1,10) AS date FROM daily_attempts
+      WHERE user_id = ? AND excluded = 0 AND score > 0 AND (finished_at IS NOT NULL OR expires_at <= ?)
+    ), runs AS (
+      SELECT julianday(date) - ROW_NUMBER() OVER (ORDER BY date) AS run FROM dates
+    )
+    SELECT COUNT(*) AS days FROM runs GROUP BY run ORDER BY days DESC LIMIT 1
+  `).bind(account.id, now).first();
   const wins = await db.prepare(`
     WITH games AS (
       SELECT day, user_id, ROW_NUMBER() OVER (PARTITION BY day ORDER BY score DESC,
@@ -117,8 +128,68 @@ export async function personal(db, account, window, now) {
     SELECT day, score FROM practice_records WHERE user_id = ? AND excluded = 0 ORDER BY day DESC LIMIT 14
   `).bind(account.id).all();
   return {
-    today, account: { username: account.username, avatar: account.avatar },
+    today, account: { username: account.username, avatar: account.avatar, title: account.title },
+    achievements: achievements(summary, wins.count, streak?.days ?? 0, practice),
     daily: { ...summary, wins: wins.count, recent: recent.results },
     practice: { ...practice, recent: records.results }
   };
+}
+
+function achievements(daily, wins, streak, practice) {
+  return [
+    ['🌱', '初出茅庐', '完成挑战', daily.rounds, 1],
+    ['🍎', '心算达人', '单场得分', daily.best, 80],
+    ['💯', '百分选手', '单场得分', daily.best, 100],
+    ['⚡', '眼疾手快', '单场得分', daily.best, 120],
+    ['🧮', '人形计算器', '单场得分', daily.best, 140],
+    ['💎', '完美主义者', '全盘消除', daily.best, 160],
+    ['🌊', '行云流水', '最高连击', daily.combo, 10],
+    ['🔥', '连消狂魔', '最高连击', daily.combo, 20],
+    ['📅', '风雨无阻', '连续得分天数', streak, 5],
+    ['🏆', '一战封神', '累计夺冠', wins, 1],
+    ['👑', '常胜将军', '累计夺冠', wins, 5],
+    ['🎯', '勤学苦练', '练习天数', practice.days, 7]
+  ].map(([icon, name, label, value, target]) => ({
+    icon, name, label, progress: Math.min(value ?? 0, target), target, earned: (value ?? 0) >= target
+  }));
+}
+
+async function weeklyReport(db, start, end, now) {
+  // Count every eligible round for the team, even days outside a player's best five.
+  const { results } = await db.prepare(`
+    SELECT user_id, username, accounts.avatar, substr(day,1,10) AS date, MAX(score) AS best,
+      MAX(max_combo) AS combo, COUNT(*) AS rounds, SUM(score) AS points
+    FROM daily_attempts JOIN accounts ON accounts.id = user_id
+    WHERE day >= ? AND day < ? AND excluded = 0 AND unranked = 0 AND score > 0
+      AND (finished_at IS NOT NULL OR expires_at <= ?)
+    GROUP BY user_id, substr(day,1,10) ORDER BY date, username
+  `).bind(start, end, now).all();
+  const players = new Map();
+  let rounds = 0, points = 0;
+  for (const { user_id, username, avatar, best, combo, ...day } of results) {
+    if (!players.has(user_id)) players.set(user_id, { username, avatar, scores: [], combo: 0 });
+    const player = players.get(user_id);
+    player.scores.push(best);
+    player.combo = Math.max(player.combo, combo);
+    rounds += day.rounds;
+    points += day.points;
+  }
+  const awards = {};
+  function award(key, value, player, lowest = false) {
+    const prev = awards[key];
+    if (!prev || (lowest ? value < prev.value : value > prev.value)) {
+      awards[key] = { nickname: player.username, avatar: player.avatar, value, tied: 1 };
+    } else if (value === prev.value) prev.tied++;
+  }
+  for (const player of players.values()) {
+    const { scores, combo } = player;
+    const peak = Math.max(...scores);
+    const gain = scores.at(-1) - scores[0];
+    award('peak', peak, player);
+    award('days', scores.length, player);
+    if (combo) award('combo', combo, player);
+    if (gain > 0) award('gain', gain, player);
+    if (scores.length >= 3) award('range', peak - Math.min(...scores), player, true);
+  }
+  return { rounds, points, awards };
 }

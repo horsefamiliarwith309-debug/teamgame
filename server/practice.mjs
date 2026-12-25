@@ -25,7 +25,7 @@ async function records(db, account, now) {
         FROM scores JOIN accounts ON accounts.id = scores.user_id
         WHERE personal_rank = 1 AND accounts.unranked = 0
       )
-      SELECT username, avatar, score, rank, total, user_id = ? AS isMe
+      SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title, username, avatar, score, rank, total, user_id = ? AS isMe
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
     `).bind(...(forDay ? [forDay] : []), account?.id ?? '').all();
     const myRank = results.find(row => row.isMe) ?? null;
@@ -39,7 +39,7 @@ async function records(db, account, now) {
   const [today, history] = await Promise.all([leaderboard(day), leaderboard(null)]);
   return {
     day,
-    account: account ? { username: account.username, avatar: account.avatar } : null,
+    account: account ? { username: account.username, avatar: account.avatar, title: account.title } : null,
     today,
     history
   };

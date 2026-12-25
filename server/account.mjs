@@ -32,6 +32,7 @@ export async function getAccount(request, db) {
   if (!token) return null;
   return db.prepare(`
     SELECT accounts.id, accounts.username, accounts.avatar, accounts.unranked,
+      (SELECT title FROM player_profiles WHERE user_id = accounts.id) AS title,
       EXISTS (SELECT 1 FROM game_admins WHERE user_id = accounts.id) AS isAdmin
     FROM account_sessions JOIN accounts ON accounts.id = account_sessions.user_id
     WHERE token_hash = ? AND expires_at > ?
@@ -117,6 +118,7 @@ export async function accountApi(request, env) {
       VALUES (?, ?, ?, ?, ?) ON CONFLICT (normalized_name) DO NOTHING RETURNING id
     `).bind(account.id, normalized, username, avatar, passwordHash).first();
     if (!inserted) return response({ error: '这个用户名已有人使用。' }, 409);
+    await db.prepare('INSERT INTO player_profiles (user_id, joined_at) VALUES (?, ?)').bind(account.id, Date.now()).run();
     await db.prepare('DELETE FROM account_limits WHERE expires_at <= ?').bind(Date.now()).run();
     return issueSession(db, { ...account, password_hash: passwordHash });
   }

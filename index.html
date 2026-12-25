@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=27">
+    <link rel="stylesheet" href="styles.css?v=28">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -28,7 +28,7 @@
             <div id="lobby-week" hidden><strong></strong><span></span></div>
             <nav class="lobby-links" aria-label="战绩与排行">
               <button class="text-button" data-record="personal" type="button">我的战绩</button>
-              <button class="text-button" data-record="weekly" type="button">团队周榜</button>
+              <button class="text-button" data-record="weekly" type="button">本周累计</button>
               <button class="text-button" id="practice-records-entry" type="button">练习排行</button>
             </nav>
           </div>
@@ -110,7 +110,7 @@
             <div class="result-links">
               <button class="text-button" id="daily-share" type="button">分享战报</button>
               <button class="text-button" data-record="personal" type="button">我的战绩</button>
-              <button class="text-button" data-record="weekly" type="button">团队周榜</button>
+              <button class="text-button" data-record="weekly" type="button">本周累计</button>
             </div>
             <button class="daily-action" id="daily-next" type="button" hidden>进入新一场</button>
           </section>
@@ -187,6 +187,7 @@
         <button type="button" id="admin-close">关闭</button>
       </header>
       <div class="daily-body">
+        <button type="button" class="daily-action" data-record="overview">运营数据概览</button>
         <form id="player-search">
           <input aria-label="搜索用户名" placeholder="搜索用户名" maxlength="16" type="search">
           <button class="daily-action">搜索</button>
@@ -217,8 +218,10 @@
     <dialog class="report-dialog" id="share-dialog" aria-labelledby="share-title">
       <header class="daily-nav">
         <strong id="share-title">分享战报</strong>
+        <button id="report-format" type="button" hidden>看文字版</button>
         <form method="dialog"><button>关闭</button></form>
       </header>
+      <section id="report-details" hidden></section>
       <img id="share-image" alt="本局战报">
       <p id="share-note" role="status">长按图片可保存或转发</p>
       <textarea id="share-text" readonly aria-label="战报文字" hidden></textarea>
@@ -228,8 +231,9 @@
         <button id="send-report" type="button" class="daily-action" hidden>分享图片</button>
       </div>
     </dialog>
-    <script src="app.js?v=24"></script>
-    <script src="records.js?v=2"></script>
-    <script src="share.js?v=2"></script>
+    <script src="app.js?v=25"></script>
+    <script src="records.js?v=3"></script>
+    <script src="qr.js?v=1"></script>
+    <script src="share.js?v=3"></script>
   </body>
 </html>
