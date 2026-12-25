@@ -1,4 +1,4 @@
-import { getAccount, parseName, AVATARS } from './account.mjs';
+import { getAccount, hashPassword, parseName, AVATARS } from './account.mjs';
 
 function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
@@ -43,13 +43,22 @@ export async function adminApi(request, env) {
   const body = await request.json().catch(() => null);
   if (typeof body?.id !== 'string') return json({ error: '请选择玩家。' }, 400);
   const { id, action, day, exclude } = body;
-  const player = await db.prepare('SELECT id FROM accounts WHERE id = ?').bind(id).first();
+  const player = await db.prepare('SELECT id, username, normalized_name FROM accounts WHERE id = ?').bind(id).first();
   if (!player) return json({ error: '找不到该玩家。' }, 404);
   if (await db.prepare('SELECT 1 FROM game_admins WHERE user_id = ?').bind(id).first()) {
     return json({ error: '管理员账号受保护。' }, 403);
   }
   const changes = [];
-  if (action === 'profile') {
+  if (action === 'reset-password') {
+    if (body.username !== player.username) return json({ error: '玩家信息已变更，请重新选择。' }, 409);
+    const hash = await hashPassword(body.password);
+    if (!hash) return json({ error: '新密码至少 8 个字符且最多 72 字节。' }, 400);
+    changes.push(
+      db.prepare('UPDATE accounts SET password_hash = ? WHERE id = ?').bind(hash, id),
+      db.prepare('DELETE FROM account_sessions WHERE user_id = ?').bind(id),
+      db.prepare('DELETE FROM account_limits WHERE bucket = ?').bind('account:' + player.normalized_name)
+    );
+  } else if (action === 'profile') {
     const username = parseName(body.username);
     if (!username || !AVATARS.has(body.avatar)) return json({ error: '请检查用户名和头像。' }, 400);
     const normalized = username.toLowerCase();
@@ -71,7 +80,7 @@ export async function adminApi(request, env) {
   } else return json({ error: '无效操作。' }, 400);
 
   changes.push(db.prepare('INSERT INTO moderation_log (admin_id, player_id, action, record_key, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(admin.id, id, action === 'profile' ? action : action + (exclude ? ':exclude' : ':restore'),
+    .bind(admin.id, id, ['profile', 'reset-password'].includes(action) ? action : action + (exclude ? ':exclude' : ':restore'),
       ['daily', 'practice'].includes(action) ? day : null, Date.now()));
   await db.batch(changes);
   return json({ ok: true });

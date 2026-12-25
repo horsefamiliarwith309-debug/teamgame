@@ -38,13 +38,22 @@ export async function getAccount(request, db) {
   `).bind(await digest(token), Date.now()).first();
 }
 
+export async function hashPassword(password) {
+  if (typeof password !== 'string' || Array.from(password).length < MIN_PASSWORD_LENGTH || encoder.encode(password).length > 72) return null;
+  return bcrypt.hash(password, PASSWORD_COST);
+}
+
 async function issueSession(db, account) {
   const token = `${crypto.randomUUID()}-${crypto.randomUUID()}`;
   const now = Date.now();
-  await db.batch([
+  const [, inserted] = await db.batch([
     db.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').bind(now),
-    db.prepare('INSERT INTO account_sessions VALUES (?, ?, ?)').bind(await digest(token), account.id, now + SESSION_SECONDS * 1000)
+    db.prepare(`
+      INSERT INTO account_sessions (token_hash, user_id, expires_at)
+      SELECT ?, id, ? FROM accounts WHERE id = ? AND password_hash = ?
+    `).bind(await digest(token), now + SESSION_SECONDS * 1000, account.id, account.password_hash)
   ]);
+  if (!(inserted.changes ?? inserted.meta?.changes)) return response({ error: '密码已变更，请重新登录。' }, 401);
   return response({ account: { username: account.username, avatar: account.avatar } }, 200, token);
 }
 
@@ -100,13 +109,14 @@ export async function accountApi(request, env) {
     const account = { id: crypto.randomUUID(), username, avatar };
     const existing = await db.prepare('SELECT id FROM accounts WHERE normalized_name = ?').bind(normalized).first();
     if (existing) return response({ error: '这个用户名已有人使用。' }, 409);
+    const passwordHash = await hashPassword(password);
     const inserted = await db.prepare(`
       INSERT INTO accounts (id, normalized_name, username, avatar, password_hash)
       VALUES (?, ?, ?, ?, ?) ON CONFLICT (normalized_name) DO NOTHING RETURNING id
-    `).bind(account.id, normalized, username, avatar, await bcrypt.hash(password, PASSWORD_COST)).first();
+    `).bind(account.id, normalized, username, avatar, passwordHash).first();
     if (!inserted) return response({ error: '这个用户名已有人使用。' }, 409);
     await db.prepare('DELETE FROM account_limits WHERE expires_at <= ?').bind(Date.now()).run();
-    return issueSession(db, account);
+    return issueSession(db, { ...account, password_hash: passwordHash });
   }
   if (!await rateLimit(db, `account:${normalized}`, 12, 15 * 60_000)) {
     return response({ error: '尝试次数过多，请稍后再试。' }, 429);

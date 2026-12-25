@@ -348,6 +348,29 @@ test('only assigned admins can edit players and reversibly exclude scores across
   await update({action:'practice',day:'2026-12-24',exclude:false});
   assert.equal((await best()).history.global.score, 60);
   assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS count FROM moderation_log').get().count, 7);
+  const reset = { action: 'reset-password', username: '新玩家', password: crypto.randomUUID() };
+  assert.equal((await api('update', user, { ...reset, id })).status, 403);
+  assert.equal((await update({ ...reset, id: adminId })).status, 403);
+  assert.equal((await update({ ...reset, username: '其他账号' })).status, 409);
+  assert.equal((await update({ ...reset, password: 'short' })).status, 400);
+  assert.equal((await update({ ...reset, password: '密'.repeat(25) })).status, 400);
+  assert.equal((await update(reset)).status, 200);
+  assert.equal((await daily('')).account, null);
+  const login = candidate => accountApi(request('/api/account/login', null, {
+    username: reset.username, password: candidate
+  }), env);
+  assert.equal((await login(password)).status, 401);
+  const signedIn = await login(reset.password);
+  assert.equal(signedIn.status, 200);
+  const fresh = signedIn.headers.get('set-cookie').split(';')[0];
+  const practice = await (await practiceApi(request('/api/practice', fresh), env)).json();
+  assert.equal(practice.history.personal, 60);
+  const past = await (await dailyApi(request('/api/daily?round=' + day, fresh), env)).json();
+  assert.equal(past.myRank.rank, 1);
+  assert.equal(past.attempt.score, 30);
+  const audit = env.sqlite.prepare('SELECT action,record_key FROM moderation_log ORDER BY id DESC LIMIT 1').get();
+  assert.equal(audit.action, 'reset-password');
+  assert.equal(audit.record_key, null);
   env.sqlite.exec('DELETE FROM game_admins');
   assert.equal((await api('players', root)).status, 403);
 });
