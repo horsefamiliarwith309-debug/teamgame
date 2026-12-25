@@ -52,6 +52,7 @@ const hintButton = document.querySelector("#hint");
 const pauseButton = document.querySelector("#pause");
 const resetButton = document.querySelector("#reset");
 const paleButton = document.querySelector("#pale");
+const vibrationButton = document.querySelector("#vibration");
 const soundButton = document.querySelector("#sound");
 const musicButton = document.querySelector("#music");
 const settings = document.querySelector("#settings");
@@ -119,6 +120,9 @@ let drag = null;
 let keyboardRange = null;
 let hint = null;
 let hintTimer = null;
+const vibrationLevels = ["强", "轻", "关"];
+let vibrationLevel = localStorage.getItem("fruitbox-vibration");
+if (!vibrationLevels.includes(vibrationLevel)) vibrationLevel = "强";
 let soundOn = localStorage.getItem("fruitbox-sound") !== "off";
 let musicOn = localStorage.getItem("fruitbox-music") !== "off";
 let musicActivated = false;
@@ -406,12 +410,26 @@ function resetScoreLabel() {
   scoreLabel.style.removeProperty("color");
 }
 
+function vibrateClear(chain) {
+  if (document.hidden || vibrationLevel === "关" || typeof navigator.vibrate !== "function") return;
+  const strong = chain >= 6 ? [65, 25, 42, 22, 30] : chain >= 2 ? [55, 25, 32] : 55;
+  navigator.vibrate(vibrationLevel === "轻" ? 22 : strong);
+}
+
 function celebrateClear() {
   const now = performance.now();
   combo = nextCombo(combo, lastClearAt === null ? Infinity : now - lastClearAt);
   lastClearAt = now;
   maxCombo = Math.max(maxCombo, combo);
+  vibrateClear(combo);
   playClearSound();
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    scoreElement.animate?.([
+      { transform: "scale(1)" },
+      { transform: "scale(1.12)", color: "#bb4800", offset: 0.3 },
+      { transform: "scale(1)" }
+    ], { duration: 155, easing: "ease-out" });
+  }
   if (combo === 1) {
     resetScoreLabel();
     return;
@@ -1186,7 +1204,19 @@ hintButton.addEventListener("click", () => { settings.open = false; showHint(); 
 pauseButton.addEventListener("click", () => { settings.open = false; togglePause(); });
 resetButton.addEventListener("click", () => { settings.open = false; beginRound(); });
 paleButton.addEventListener("click", () => { const active = paleButton.getAttribute("aria-pressed") === "true"; paleButton.setAttribute("aria-pressed", String(!active)); gameShell.classList.toggle("pale", !active); });
+vibrationButton.addEventListener("click", () => {
+  const index = vibrationLevels.indexOf(vibrationLevel);
+  vibrationLevel = vibrationLevels[(index + 1) % vibrationLevels.length];
+  localStorage.setItem("fruitbox-vibration", vibrationLevel);
+  renderSoundSetting();
+  if (vibrationLevel === "关") navigator.vibrate(0);
+  else vibrateClear(1);
+});
+
 function renderSoundSetting() {
+  vibrationButton.disabled = typeof navigator.vibrate !== "function";
+  vibrationButton.textContent = vibrationButton.disabled ? "震动 · 不支持" : `震动 · ${vibrationLevel}`;
+  vibrationButton.setAttribute("aria-pressed", String(!vibrationButton.disabled && vibrationLevel !== "关"));
   soundButton.setAttribute("aria-pressed", String(soundOn));
   soundButton.textContent = soundOn ? "音效 · 开" : "音效 · 关";
   musicButton.setAttribute("aria-pressed", String(musicOn));

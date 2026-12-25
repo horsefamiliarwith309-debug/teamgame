@@ -78,7 +78,7 @@ a { color: inherit; }
   white-space: nowrap;
 }
 .score-strip span { font-size: clamp(13px, 4.2cqw, 18px); font-weight: 700; }
-.score-strip strong { color: #936012; font-size: 23px; line-height: 1; font-weight: 850; font-variant-numeric: tabular-nums; }
+.score-strip strong { display: inline-block; color: #936012; font-size: 23px; line-height: 1; font-weight: 850; font-variant-numeric: tabular-nums; }
 .score-strip small { margin-left: 2px; color: #46667c; font-size: 10px; }
 .best-score { text-align: center; color: #234960; line-height: 1; }
 .best-score span { display: block; font-size: 11px; font-weight: 700; }
