@@ -616,3 +616,21 @@ a { color: inherit; }
 }
 #practice-save-status[data-state="saved"] { background: #e4f4e8; color: #24593b; }
 #practice-save-status[data-state="error"] { background: #fff0cf; color: #764313; }
+
+.practice-entry-row { display: flex; align-items: stretch; gap: 8px; }
+.practice-entry-row .mode-button { flex: 1; min-width: 0; }
+#practice-login-entry {
+  flex: none;
+  min-width: 64px;
+  padding: 6px 8px;
+  border: 1px solid #8bb9dd;
+  border-radius: 13px;
+  color: #194f77;
+  background: #f2fbff;
+  box-shadow: 0 3px 0 #77abd1;
+  font-weight: 800;
+  white-space: nowrap;
+}
+#practice-login-body { margin: 12px; }
+#practice-login-status:empty { display: none; }
+#practice-login-status { margin: 0 0 8px; }

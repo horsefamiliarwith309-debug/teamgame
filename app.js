@@ -37,6 +37,10 @@ const practiceSaveStatus = document.querySelector("#practice-save-status");
 const practiceSaveRetry = document.querySelector("#practice-save-retry");
 const practiceRecordsPanel = document.querySelector("#practice-records-panel");
 const practiceRecordsContent = document.querySelector("#practice-records-content");
+const practiceLoginEntry = document.querySelector("#practice-login-entry");
+const practiceLoginDialog = document.querySelector("#practice-login");
+const practiceLoginBody = document.querySelector("#practice-login-body");
+const practiceLoginStatus = document.querySelector("#practice-login-status");
 const practiceRecordsLogin = document.querySelector("#practice-records-login");
 const resultStats = document.querySelector("#result-stats");
 const roundCue = document.querySelector("#round-cue");
@@ -202,6 +206,7 @@ function updatePracticeCue(run) {
 function updatePracticeBest() {
   const account = practiceRecords ? practiceRecords.account?.username ?? null : undefined;
   const message = practiceAccountMessage(account);
+  practiceLoginEntry.hidden = account !== null;
   lobbyPracticeAccount.textContent = recordsPracticeAccount.textContent = message;
   lobbyBest.textContent = `今日最高 ${myTodayBest()} 分`;
   const top = practiceRecords?.day === practiceDay() ? practiceRecords.today.global : null;
@@ -779,6 +784,7 @@ function loadPracticeRecords() {
     })
     .catch(() => {
       if (request === practiceRecordsRequest && !practiceRecords) {
+        practiceLoginEntry.hidden = false;
         lobbyPracticeAccount.textContent = recordsPracticeAccount.textContent = "暂时无法确认登录状态";
       }
       return null;
@@ -1512,7 +1518,8 @@ document.querySelector("#practice-entry").addEventListener("click", () => beginR
 document.querySelector("#practice-records-entry").addEventListener("click", openPracticeRecords);
 document.querySelector("#practice-records-play").addEventListener("click", () => beginRound());
 document.querySelector("#practice-records-back").addEventListener("click", goHome);
-practiceRecordsLogin.addEventListener("click", () => openDaily());
+practiceRecordsLogin.addEventListener("click", openPracticeLogin);
+practiceLoginEntry.addEventListener("click", openPracticeLogin);
 practiceSaveRetry.addEventListener("click", () => syncPracticeResult(practiceRun));
 dailyEntry.addEventListener("click", () => {
   prepareSound();
@@ -1544,34 +1551,66 @@ dailyResume.addEventListener("click", async () => {
 const changePasswordFields = document.querySelector("#change-password-fields");
 const { newPassword, confirmPassword } = accountForm.elements;
 
+function accountStatus() {
+  return practiceLoginDialog.open ? practiceLoginStatus : dailyStatus;
+}
+
 function showPasswordChange(active) {
   changePasswordFields.hidden = !active;
   newPassword.required = confirmPassword.required = active;
   newPassword.value = confirmPassword.value = "";
-  accountSubmit.textContent = active ? "设置新密码并登录" : "登录";
+  const action = practiceLoginDialog.open ? "开始练习" : "登录";
+  accountSubmit.textContent = active ? "设置新密码并" + action
+    : registering ? "注册并" + action : practiceLoginDialog.open ? "登录并开始练习" : "登录";
 }
+
+function showRegistration(active) {
+  registering = active;
+  showPasswordChange(false);
+  document.querySelector("#avatar-field").hidden = !registering;
+  passwordInput.minLength = registering ? MIN_PASSWORD_LENGTH : 1;
+  passwordInput.autocomplete = registering ? "new-password" : "current-password";
+  accountToggle.textContent = registering ? "返回登录" : "注册账号";
+}
+
+function openPracticeLogin() {
+  if (accountSubmit.disabled || practiceLoginDialog.open) return;
+  practiceLoginStatus.textContent = "";
+  practiceLoginBody.append(accountForm);
+  accountForm.hidden = false;
+  practiceLoginDialog.showModal();
+  showRegistration(false);
+  usernameInput.focus();
+}
+
+practiceLoginDialog.addEventListener("close", () => {
+  if (practiceLoginDialog.open) return;
+  accountForm.reset();
+  showRegistration(false);
+  dailyAccount.prepend(accountForm);
+});
 
 usernameInput.addEventListener("input", () => {
   if (!changePasswordFields.hidden) showPasswordChange(false);
 });
 accountToggle.addEventListener("click", () => {
-  showPasswordChange(false);
-  registering = !registering;
-  document.querySelector("#avatar-field").hidden = !registering;
-  passwordInput.minLength = registering ? MIN_PASSWORD_LENGTH : 1;
-  passwordInput.autocomplete = registering ? "new-password" : "current-password";
-  accountSubmit.textContent = registering ? "注册并登录" : "登录";
-  accountToggle.textContent = registering ? "返回登录" : "注册账号";
-  dailyStatus.textContent = registering ? `用户名会显示在排行榜，密码至少 ${MIN_PASSWORD_LENGTH} 个字符。` : "上午场 00:00 · 下午场 12:00（北京时间）";
+  showRegistration(!registering);
+  accountStatus().textContent = registering
+    ? `用户名会显示在排行榜，密码至少 ${MIN_PASSWORD_LENGTH} 个字符。`
+    : practiceLoginDialog.open ? "" : "上午场 00:00 · 下午场 12:00（北京时间）";
 });
 accountForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (accountSubmit.disabled) return;
+  const fromPractice = practiceLoginDialog.open;
+  const message = accountStatus();
   if (!changePasswordFields.hidden && newPassword.value !== confirmPassword.value) {
-    dailyStatus.textContent = "两次输入的新密码不一致。";
+    message.textContent = "两次输入的新密码不一致。";
     return;
   }
+  if (fromPractice) prepareSound();
   const requestId = ++panelRequest;
+  const isCurrent = () => requestId === panelRequest && (!fromPractice || practiceLoginDialog.open);
   accountSubmit.disabled = accountToggle.disabled = true;
   try {
     const result = await apiRequest(registering ? "/api/account/register" : "/api/account/login", {
@@ -1579,8 +1618,9 @@ accountForm.addEventListener("submit", async (event) => {
       newPassword: changePasswordFields.hidden ? undefined : newPassword.value
     });
     if (result.requiresNewPassword) {
+      if (!isCurrent()) return;
       showPasswordChange(true);
-      dailyStatus.textContent = "请设置自己的新密码，至少 8 个字符。";
+      message.textContent = "请设置自己的新密码，至少 8 个字符。";
       newPassword.focus();
       return;
     }
@@ -1590,9 +1630,15 @@ accountForm.addEventListener("submit", async (event) => {
     practiceRecordsRequest = null;
     updatePracticeBest();
     loadPracticeRecords();
-    if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
+    if (!isCurrent()) return;
+    if (fromPractice) {
+      practiceLoginDialog.close();
+      beginRound();
+    } else {
+      openDaily({ roundId: selectedPastRound() });
+    }
   } catch (error) {
-    if (requestId === panelRequest) dailyStatus.textContent = error.name === "AbortError" ? "连接超时，请重试。" : error.message;
+    if (isCurrent()) message.textContent = error.name === "AbortError" ? "连接超时，请重试。" : error.message;
   } finally { accountSubmit.disabled = accountToggle.disabled = false; }
 });
 accountLogout.addEventListener("click", async () => {
