@@ -2,7 +2,7 @@ import '../engine.js';
 import { weekly, personal } from './records.mjs';
 import { getAccount } from './account.mjs';
 
-const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, clearSelection, createSolvableBoard } = globalThis.FruitBoxEngine;
+const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, clearSelection, hasAvailableMove, createSolvableBoard } = globalThis.FruitBoxEngine;
 const ROUND_MS = ROUND_SECONDS * 1000;
 const ROUND_WINDOW_MS = 12 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
@@ -45,6 +45,7 @@ function attemptView(attempt, now) {
     startedAt: attempt.started_at,
     day: attempt.day.slice(0, 10),
     roundId: attempt.day,
+    blocked: attempt.finished_at !== null && attempt.finished_at < attempt.expires_at && attempt.score < BOARD_SIZE,
     status: finished ? 'finished' : 'playing',
     nickname: attempt.nickname,
     avatar: attempt.avatar,
@@ -75,8 +76,8 @@ async function getDayBoard(db, day) {
   return (await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(day).first()).board;
 }
 
-async function getDaily(db, window, account, now, requested) {
-  const historical = await db.prepare(`
+async function getDaily(db, window, account, now, requested, lobby = false) {
+  const historical = lobby ? { results: [] } : await db.prepare(`
     SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
     FROM daily_boards AS board
     LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
@@ -105,19 +106,36 @@ async function getDaily(db, window, account, now, requested) {
       FROM ranked WHERE rank <= 50 OR isMe ORDER BY rank
     `).bind(roundId, now, account?.id ?? '').all()
   ]);
+  const view = attemptView(attempt, now);
+  const myRank = ranks.results.find(row => row.isMe) ?? null;
+  const rankedCount = ranks.results[0]?.total ?? 0;
+  const stats = (lobby || (account && !view && roundId === window.roundId))
+    ? await weekly(db, account, window.day, now, null, true) : null;
+  if (lobby) {
+    return json({
+      roundId, nextAt: window.nextAt, serverNow: now, rankedCount,
+      status: view?.status ?? 'available', expiresAt: attempt?.expires_at,
+      score: view?.score, rank: myRank?.rank, week: stats.mine,
+      participants: stats.total, leader: stats.leaderboard[0]?.score
+    });
+  }
+  // Only a player who finished this exact round may see the original grid.
+  const original = view?.status === 'finished'
+    ? await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(roundId).first() : null;
   return json({
     day: roundId.slice(0, 10),
     roundId,
+    goal: stats?.mine?.goal ?? null,
+    replayBoard: original?.board.length === BOARD_SIZE && /^[1-9]+$/.test(original.board) ? original.board : null,
     currentRoundId: window.roundId,
     pastRounds: historical.results,
     nextAt: window.nextAt,
     serverNow: now,
     account: account ? { username: account.username, avatar: account.avatar, isAdmin: Boolean(account.isAdmin) } : null,
-    attempt: attemptView(attempt, now),
+    attempt: view,
     excluded: Boolean(attempt && (attempt.excluded || account?.unranked)),
     leaderboard: ranks.results.filter(row => row.rank <= 50),
-    myRank: ranks.results.find(row => row.isMe) ?? null,
-    rankedCount: ranks.results[0]?.total ?? 0
+    myRank, rankedCount
   });
 }
 
@@ -222,12 +240,13 @@ async function recordMove(db, userId, body, now) {
     last = now;
   }
   const board = cells.map(cell => cell.active ? cell.value : 0).join('');
+  const finished = score === BOARD_SIZE || !hasAvailableMove(cells);
   const updated = await db.prepare(`
     UPDATE daily_attempts SET board = ?, score = ?, revision = revision + ?, last_score_at = ?, finished_at = ?,
       combo = ?, max_combo = MAX(max_combo, ?)
     WHERE day = ? AND user_id = ? AND revision = ? AND finished_at IS NULL AND expires_at > ?
     RETURNING *
-  `).bind(board, score, selections.length, now, score === BOARD_SIZE ? now : null, combo, peak, roundId, userId, revision, now).first();
+  `).bind(board, score, selections.length, now, finished ? now : null, combo, peak, roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }
@@ -241,8 +260,16 @@ export async function dailyApi(request, env) {
     return getHonors(env.DB, window, now);
   }
   const account = await getAccount(request, env.DB);
+  if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {
+    return getDaily(env.DB, window, account, now, null, true);
+  }
   if (request.method === 'GET' && url.pathname === '/api/daily/weekly') {
-    return json(await weekly(env.DB, account, window.day, now, url.searchParams.get('week')));
+    const standings = await weekly(env.DB, account, window.day, now, url.searchParams.get('week'));
+    if (standings.mine?.goal) {
+      const attempt = await getAttempt(env.DB, window.roundId, account.id);
+      if (attemptView(attempt, now)?.status === 'finished') standings.mine.goal = null;
+    }
+    return json(standings);
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/personal') {
     return json(await personal(env.DB, account, window, now));

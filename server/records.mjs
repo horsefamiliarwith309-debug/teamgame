@@ -8,9 +8,27 @@ function monday(day) {
   return shift(day, -((new Date(day).getUTCDay() + 6) % 7));
 }
 
-export async function weekly(db, account, today, now, requested) {
+// Only the best five days matter. Improving today either replaces today's
+// previous best, replaces the fifth day, or fills an empty slot.
+export function weeklyGoal(picks, today, rival, limit) {
+  const others = Object.entries(picks).filter(([day]) => day !== today)
+    .map(([, score]) => Number(score)).sort((a, b) => b - a);
+  const floor = Math.max(1, Number(picks[today] ?? 0), others[4] ?? 0);
+  const base = others.slice(0, 4).reduce((sum, score) => sum + score, 0);
+  if (rival) {
+    for (let points = floor + 1; points <= limit; points++) {
+      const total = base + points;
+      if (total > rival.score || (total === rival.score && Math.max(points, others[0] ?? 0) > rival.peak)) {
+        return { points, rank: rival.rank, total };
+      }
+    }
+  }
+  return floor < limit ? { points: floor + 1, rank: null, total: base + floor + 1 } : null;
+}
+
+export async function weekly(db, account, today, now, requested, summaryOnly = false) {
   const current = monday(today);
-  const { results } = await db.prepare(`
+  const { results } = summaryOnly ? { results: [] } : await db.prepare(`
     SELECT DISTINCT date(substr(day,1,10), '-6 days', 'weekday 1') AS week
     FROM daily_boards WHERE day < ? ORDER BY week DESC
   `).bind(current).all();
@@ -34,13 +52,22 @@ export async function weekly(db, account, today, now, requested) {
         RANK() OVER (ORDER BY score DESC, peak DESC) AS rank, COUNT(*) OVER () AS total,
         ROW_NUMBER() OVER (ORDER BY score DESC, peak DESC, user_id) AS place
       FROM totals JOIN accounts ON accounts.id = user_id WHERE unranked = 0
+    ), rival AS (
+      SELECT rank, score, peak FROM ranked
+      WHERE rank < (SELECT rank FROM ranked WHERE user_id = ?)
+      ORDER BY rank DESC LIMIT 1
     )
     SELECT nickname, avatar, score, days, rank, total, place, user_id = ? AS isMe,
-      CASE WHEN user_id = ? THEN breakdown END AS picks
-    FROM ranked WHERE place <= 50 OR isMe ORDER BY place
-  `).bind(week, end, now, account?.id ?? '', account?.id ?? '').all();
+      CASE WHEN user_id = ? THEN breakdown END AS picks,
+      (SELECT rank FROM rival) AS aheadRank, (SELECT score FROM rival) AS aheadScore,
+      (SELECT peak FROM rival) AS aheadPeak
+    FROM ranked WHERE place <= ? OR isMe ORDER BY place
+  `).bind(week, end, now, account?.id ?? '', account?.id ?? '', account?.id ?? '', summaryOnly ? 1 : 50).all();
   const mine = rows.find(row => row.isMe);
   const picks = mine ? Object.fromEntries(mine.picks.split(',').map(pair => pair.split('='))) : {};
+  const rival = mine?.aheadRank ? { rank: mine.aheadRank, score: mine.aheadScore, peak: mine.aheadPeak } : null;
+  const { BOARD_COLUMNS, BOARD_ROWS } = globalThis.FruitBoxEngine;
+  const goal = mine && week === current ? weeklyGoal(picks, today, rival, BOARD_COLUMNS * BOARD_ROWS) : null;
   const active = week !== current && await db.prepare(`
     SELECT 1 FROM daily_attempts JOIN accounts ON accounts.id = user_id
     WHERE day >= ? AND day < ? AND finished_at IS NULL AND expires_at > ?
@@ -48,8 +75,9 @@ export async function weekly(db, account, today, now, requested) {
   `).bind(week, end, now).first();
   return {
     week, weeks, settled: week !== current && !active, total: rows[0]?.total ?? 0,
-    leaderboard: rows.filter(row => row.place <= 50),
-    mine: mine ? { rank: mine.rank, score: mine.score, picks } : null
+    leaderboard: rows.filter(row => row.place <= 50).map(({ nickname, avatar, score, days, rank, isMe }) =>
+      ({ nickname, avatar, score, days, rank, isMe })),
+    mine: mine ? { rank: mine.rank, score: mine.score, picks, goal } : null
   };
 }
 

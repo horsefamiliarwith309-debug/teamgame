@@ -103,6 +103,7 @@
       hero.append(rankText("strong", "", `我排第 ${mine.rank} 名 · ${mine.score} 分`),
         rankText("span", "", `已计 ${Object.keys(mine.picks).length}/5 天`), chart(week, mine.picks));
       content.append(hero);
+      if (mine.goal) content.append(note(goalText(mine.goal) + "，按当前排名估算。"));
     }
     content.append(rankText("h3", "", (settled ? "最终排名" : "实时排名") + " · " + total + " 人" + (total > 50 ? "（前 50 名）" : "")));
     const list = rankText("ol", "rank-list", "");

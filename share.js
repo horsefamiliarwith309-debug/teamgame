@@ -81,7 +81,7 @@
     });
   };
   document.querySelector("#practice-share").onclick = () => preview({
-    label: "自由练习", points: score, clears: practiceClears, peak: maxCombo
+    label: mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习", points: score, clears: practiceClears, peak: maxCombo
   });
   document.querySelector("#copy-report").onclick = async () => {
     try {

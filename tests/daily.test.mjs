@@ -1,3 +1,4 @@
+import { weeklyGoal } from '../server/records.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
@@ -476,4 +477,82 @@ test('weekly picks use Beijing dates, top five distinct days, ties, exclusions a
   env.sqlite.prepare('UPDATE accounts SET unranked=1 WHERE id=?').run(me);
   assert.equal((await get(previous)).total, 1);
   assert.equal((await get(previous)).mine, null);
+});
+
+test('weekly pursuit replaces today or the fifth day and breaks ties by peak', () => {
+  const picks = { yesterday: 97, today: 90 };
+  assert.deepEqual(weeklyGoal(picks, 'today', { rank: 1, score: 211, peak: 120 }, 160),
+    { rank: 1, points: 115, total: 212 });
+  assert.deepEqual(weeklyGoal(picks, 'today', { rank: 1, score: 211, peak: 112 }, 160),
+    { rank: 1, points: 114, total: 211 });
+  const full = { mon: 101, tue: 89, wed: 77, thu: 70, fri: 65 };
+  assert.deepEqual(weeklyGoal(full, 'sat', { rank: 3, score: 415, peak: 101 }, 160),
+    { rank: 3, points: 79, total: 416 });
+  assert.deepEqual(weeklyGoal(full, 'sat', { rank: 1, score: 650, peak: 150 }, 160),
+    { rank: null, points: 66, total: 403 });
+  assert.equal(weeklyGoal({ today: 160 }, 'today', null, 160), null);
+});
+
+test('lobby shows live round, personal target and confirmed dead end, replay is only for finishers', async t => {
+  let now = Date.parse('2026-12-25T13:00:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const env = database();
+  t.after(() => env.sqlite.close());
+  const alice = await account(env, '追分选手');
+  const bob = await account(env, '榜首选手');
+  const { roundId } = dailyWindow(now);
+  const api = (path, session, body) => dailyApi(request('/api/daily' + path, session, body), env).then(r => r.json());
+  const board = globalThis.FruitBoxEngine.createSolvableBoard(1).board.map(cell => cell.value).join('');
+  for (const [day, scores] of [['2026-12-24T12', [97, 91]], ['2026-12-25T00', [90, 120]]]) {
+    env.sqlite.prepare('INSERT INTO daily_boards VALUES (?, ?)').run(day, board);
+    for (const [index, score] of scores.entries()) {
+      env.sqlite.prepare(`INSERT INTO daily_attempts (day, user_id, nickname, avatar, board, score, started_at, expires_at)
+        SELECT ?, id, username, avatar, ?, ?, 1, 90001 FROM accounts WHERE username = ?`)
+        .run(day, board, score, index ? '榜首选手' : '追分选手');
+    }
+  }
+  const before = await api('/lobby', alice);
+  assert.equal(before.status, 'available');
+  assert.equal(before.week.rank, 2);
+  assert.equal(before.week.goal.points, 115);
+  assert.equal((await api('/weekly', alice)).mine.goal.points, 115);
+  assert.equal((await api('', alice)).goal.points, 115);
+  assert.equal((await api('/lobby', null)).week, null);
+  assert.equal((await api('?round=2026-12-24T12', alice)).replayBoard, board);
+  env.sqlite.prepare('INSERT INTO daily_boards VALUES (?, ?)').run(roundId, board);
+  const { attempt } = await api('/start', alice, { roundId });
+  assert.equal((await api('', alice)).replayBoard, null);
+  const active = await api('/lobby', alice);
+  assert.equal(active.expiresAt, attempt.startedAt + 90000);
+  assert.equal(active.status, 'playing');
+  assert.equal(active.board, undefined);
+  now += 3000;
+  let cells = decodeBoard(attempt.board);
+  let revision = 0;
+  let last;
+  const { clearSelection, findAvailableMove } = globalThis.FruitBoxEngine;
+  while (true) {
+    const selection = findAvailableMove(cells);
+    if (!selection) break;
+    assert.notEqual(last?.status, 'finished');
+    const result = await api('/move', alice, { roundId, revision: revision++, selection });
+    assert.ok(result.accepted);
+    last = result.attempt;
+    cells = clearSelection(cells, selection).board;
+  }
+  assert.equal(last.status, 'finished');
+  assert.equal(last.score, 154);
+  assert.equal(last.blocked, true);
+  assert.equal((await api('', alice)).replayBoard, board);
+  assert.equal((await api('', bob)).replayBoard, null);
+  assert.equal((await api('', null)).replayBoard, null);
+  const after = await api('/lobby', alice);
+  assert.equal(after.status, 'finished');
+  assert.equal(after.score, 154);
+  assert.equal(after.rank, 1);
+  assert.equal(after.week.rank, 1);
+  assert.equal(after.week.score, 251);
+  assert.equal((await api('/weekly', alice)).mine.goal, null);
+  assert.equal((await api('/start', alice, { roundId })).attempt.score, 154);
+  assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM practice_records').get().n, 0);
 });

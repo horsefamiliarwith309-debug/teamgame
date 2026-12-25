@@ -263,6 +263,25 @@ function clearSelection(board, selection, inspected = inspectSelection(board, se
         cleared: ids.size
     };
 }
+// Each row band reduces to a one-dimensional window of nonnegative column sums.
+// Includes empty rows and columns between digits, just like a player's rectangle.
+function hasAvailableMove(board) {
+    const sums = new Uint16Array(BOARD_COLUMNS);
+    for (let top = 0; top < BOARD_ROWS; top++) {
+        sums.fill(0);
+        for (let bottom = top; bottom < BOARD_ROWS; bottom++) {
+            let left = 0, total = 0;
+            for (let right = 0; right < BOARD_COLUMNS; right++) {
+                const cell = board[bottom * BOARD_COLUMNS + right];
+                if (cell.active) sums[right] += cell.value;
+                total += sums[right];
+                while (total > TARGET_SUM) total -= sums[left++];
+                if (total === TARGET_SUM) return true;
+            }
+        }
+    }
+    return false;
+}
 function findAvailableMove(board) {
     const rows = board.reduce((maximum, apple) => Math.max(maximum, apple.row + 1), 0);
     const columns = board.reduce((maximum, apple) => Math.max(maximum, apple.column + 1), 0);
@@ -324,6 +343,7 @@ globalThis.FruitBoxEngine = {
     inspectSelection,
     clearSelection,
     findAvailableMove,
+    hasAvailableMove,
     findCertifiedMove,
     formatTime
 };

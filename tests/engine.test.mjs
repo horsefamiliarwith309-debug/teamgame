@@ -62,3 +62,23 @@ const cornerlessMove = [
 assert.deepEqual(findAvailableMove(cornerlessMove), { top: 0, right: 3, bottom: 3, left: 0 });
 
 console.log("Fruit Box engine: 50 deterministic boards verified.");
+
+// Compare the fast end-of-round check against the full hint search on real
+// play paths, including sparse boards whose moves span multiple empty cells.
+const { hasAvailableMove } = globalThis.FruitBoxEngine;
+for (const seed of [1, 2, 79, 123, 2343]) {
+  let { board } = createSolvableBoard(seed);
+  while (true) {
+    const move = findAvailableMove(board);
+    assert.equal(hasAvailableMove(board), Boolean(move));
+    if (!move) break;
+    board = clearSelection(board, move).board;
+  }
+  if (seed === 1) assert.equal(board.filter(cell => cell.active).length, 6);
+}
+const sparse = createSolvableBoard(1).board.map(cell => ({ ...cell, active: false }));
+assert.equal(hasAvailableMove(sparse), false);
+for (const id of [0, 9, 150, 159]) Object.assign(sparse[id], { active: true, value: id === 0 ? 7 : 1 });
+assert.equal(hasAvailableMove(sparse), true);
+sparse[0].value = 8;
+assert.equal(hasAvailableMove(sparse), false);
