@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=28">
+    <link rel="stylesheet" href="styles.css?v=29">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -22,7 +22,7 @@
             <span aria-hidden="true">🏆</span><span><strong>每日挑战</strong><small>每天两场 · 每场一局</small></span><span aria-hidden="true">›</span>
           </button>
           <button class="mode-button" id="practice-entry" type="button">
-            <span aria-hidden="true">✦</span><span><strong>自由练习</strong><small class="lobby-practice-best"><span id="lobby-best">今日最高 0 分</span><span id="lobby-global" hidden></span></small></span><span aria-hidden="true">›</span>
+            <span aria-hidden="true">✦</span><span><strong>自由练习</strong><small id="lobby-practice-account">正在确认登录状态…</small><small class="lobby-practice-best"><span id="lobby-best">今日最高 0 分</span><span id="lobby-global" hidden></span></small></span><span aria-hidden="true">›</span>
           </button>
           <div class="lobby-info">
             <div id="lobby-week" hidden><strong></strong><span></span></div>
@@ -35,7 +35,7 @@
         </div>
       </section>
       <div class="game-shell" id="round-view" aria-label="凑个十小游戏" hidden>
-        <div class="round-cue" id="round-cue" role="status" hidden><strong id="cue-label"></strong></div>
+        <div class="round-cue" id="round-cue" role="status" hidden><div class="round-cue-content"><strong id="cue-label"></strong><p id="practice-cue-account" hidden></p></div></div>
         <header class="game-header">
           <details class="settings" id="settings">
             <summary aria-label="游戏设置"><span aria-hidden="true">⚙</span></summary>
@@ -67,9 +67,9 @@
               <p id="overlay-copy"></p>
               <div id="practice-details" hidden>
                 <div id="practice-summary" hidden></div>
-                <div id="practice-result-records" hidden></div>
                 <p id="practice-save-status" role="status" hidden></p>
                 <button class="text-button" id="practice-save-retry" type="button" hidden>重试保存</button>
+                <div id="practice-result-records" hidden></div>
               </div>
               <button class="primary-button" id="overlay-action" type="button">再来一局</button>
               <div class="result-links">
@@ -168,6 +168,7 @@
         <div class="daily-banner"><h2 id="practice-records-title">练习排行</h2></div>
         <div class="daily-body">
           <div id="practice-records-content"></div>
+          <p id="practice-records-account" class="practice-account"></p>
           <button class="daily-action" id="practice-records-play" type="button">开始练习</button>
           <button class="text-button" id="practice-records-login" type="button">登录账号</button>
         </div>
@@ -231,7 +232,7 @@
         <button id="send-report" type="button" class="daily-action" hidden>分享图片</button>
       </div>
     </dialog>
-    <script src="app.js?v=25"></script>
+    <script src="app.js?v=26"></script>
     <script src="records.js?v=3"></script>
     <script src="qr.js?v=1"></script>
     <script src="share.js?v=3"></script>

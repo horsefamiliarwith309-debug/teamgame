@@ -30,6 +30,9 @@ const overlayCopy = document.querySelector("#overlay-copy");
 const overlayAction = document.querySelector("#overlay-action");
 const practiceSummary = document.querySelector("#practice-summary");
 const practiceResultRecords = document.querySelector("#practice-result-records");
+const practiceCueAccount = document.querySelector("#practice-cue-account");
+const lobbyPracticeAccount = document.querySelector("#lobby-practice-account");
+const recordsPracticeAccount = document.querySelector("#practice-records-account");
 const practiceSaveStatus = document.querySelector("#practice-save-status");
 const practiceSaveRetry = document.querySelector("#practice-save-retry");
 const practiceRecordsPanel = document.querySelector("#practice-records-panel");
@@ -182,7 +185,24 @@ function myTodayBest() {
   return practiceRecords.day === practiceDay() ? practiceRecords.today.personal : 0;
 }
 
+const localPracticeMessage = "未登录 · 成绩只记在本机，不会上榜";
+
+function practiceAccountMessage(username) {
+  if (username) return `当前账号 · ${username}`;
+  return username === null ? localPracticeMessage : "正在确认登录状态…";
+}
+
+function updatePracticeCue(run) {
+  if (run !== practiceRun || mode !== "practice") return;
+  practiceCueAccount.textContent = run.startError
+    ? "登录状态或本局记录未确认，结算时可重试同步"
+    : practiceAccountMessage(run.account);
+}
+
 function updatePracticeBest() {
+  const account = practiceRecords ? practiceRecords.account?.username ?? null : undefined;
+  const message = practiceAccountMessage(account);
+  lobbyPracticeAccount.textContent = recordsPracticeAccount.textContent = message;
   lobbyBest.textContent = `今日最高 ${myTodayBest()} 分`;
   const top = practiceRecords?.day === practiceDay() ? practiceRecords.today.global : null;
   lobbyGlobal.hidden = !top;
@@ -414,6 +434,8 @@ function prepareRound(delayMs) {
   setStatus("ready");
   roundCue.hidden = false;
   cueLabel.textContent = "准备";
+  practiceCueAccount.hidden = mode !== "practice";
+  if (mode === "practice") updatePracticeCue(practiceRun);
   if (delayMs > 550) whistle(cueSounds.ready);
   const readyUntil = Date.now() + delayMs;
   function start() {
@@ -755,7 +777,12 @@ function loadPracticeRecords() {
       retryPendingResults();
       return data;
     })
-    .catch(() => null)
+    .catch(() => {
+      if (request === practiceRecordsRequest && !practiceRecords) {
+        lobbyPracticeAccount.textContent = recordsPracticeAccount.textContent = "暂时无法确认登录状态";
+      }
+      return null;
+    })
     .finally(() => { if (practiceRecordsRequest === request) practiceRecordsRequest = null; });
   practiceRecordsRequest = request;
   return request;
@@ -843,16 +870,41 @@ async function openPracticeRecords() {
 }
 
 function startPracticeRecording(run) {
-  run.start = (practiceRecords ? Promise.resolve(practiceRecords) : loadPracticeRecords())
-    .then(async data => {
-      if (!data) throw new Error("无法获取登录状态");
-      if (!data.account) return null;
-      const attempt = await apiRequest("/api/practice/start", { seed: run.seed });
-      run.id = attempt.id;
-      run.account = data.account.username;
-      return attempt;
-    });
-  run.start.catch(() => { run.start = null; });
+  run.startError = false;
+  // Refresh the session at the start of each run, including after a password reset.
+  run.start = loadPracticeRecords().then(async data => {
+    if (!data) throw new Error("无法确认登录状态，请检查网络。");
+    const username = data.account?.username ?? null;
+    if (run.account && run.account !== username) {
+      throw new Error(`请重新登录 ${run.account} 后重试。`);
+    }
+    run.account = username;
+    updatePracticeCue(run);
+    if (!username) return null;
+    const attempt = await apiRequest("/api/practice/start", { seed: run.seed, username });
+    run.id = attempt.id;
+    return attempt;
+  });
+  run.start.catch(() => {
+    run.start = null;
+    run.startError = true;
+    updatePracticeCue(run);
+  });
+}
+
+function showPracticeSync(state, message, retry = false) {
+  practiceSaveStatus.hidden = false;
+  practiceSaveStatus.dataset.state = state;
+  practiceSaveStatus.textContent = message;
+  practiceSaveRetry.hidden = !retry;
+}
+
+function showPracticeSynced(data) {
+  const message = `同步成功 · ${data.account.username}`;
+  const context = !data.today.myRank ? "本局成绩未上榜"
+    : data.today.personal > data.result.score ? `今日榜保留 ${data.today.personal} 分`
+    : "";
+  showPracticeSync("saved", context ? `${message}（${context}）` : message);
 }
 
 // Persist only server-issued run IDs and moves. The server replays every move.
@@ -868,6 +920,9 @@ async function submitPracticeResult(attempt) {
   submitting.add(attempt.id);
   try {
     const data = await apiRequest("/api/practice/finish", { id: attempt.id, moves: attempt.moves });
+    if (data.result?.id !== attempt.id || !Number.isInteger(data.result.score)) {
+      throw new Error("服务器未确认本局成绩，请重试。");
+    }
     writeLocal(pendingPrefix + attempt.id, null);
     return data;
   } finally {
@@ -901,50 +956,54 @@ async function retryPendingResults() {
       updatePracticeBest();
       if (practiceRun?.id === attempt.id) practiceRun.saved = true;
       if (practiceRun?.id === attempt.id && isResult(status)) {
-        practiceSaveStatus.hidden = practiceSaveRetry.hidden = true;
+        showPracticeSynced(data);
         renderPracticeRecords(practiceResultRecords);
       }
     } catch { return; }
   }
 }
 
+function saveGuestPractice(points) {
+  if (points <= 0) return;
+  const days = guestPracticeDays();
+  const day = practiceDay();
+  days[day] = Math.max(days[day] || 0, points);
+  writeLocal("practice-days", JSON.stringify(Object.fromEntries(Object.entries(days).sort().slice(-14))));
+  if (points > localTodayBest()) writeLocal(todayScoreKey, `${day}:${points}`);
+  localHistoryBest = Math.max(localHistoryBest, points);
+  writeLocal(bestScoreKey, String(localHistoryBest));
+}
+
 function finishPractice() {
   const run = practiceRun;
-  if (run && score > 0) syncPracticeResult(run);
-  const high = score > myTodayBest();
-  if (!practiceRecords?.account) {
-    if (score > 0) {
-      const days = guestPracticeDays();
-      days[practiceDay()] = Math.max(days[practiceDay()] || 0, score);
-      writeLocal("practice-days", JSON.stringify(Object.fromEntries(Object.entries(days).sort().slice(-14))));
-    }
-    if (high) writeLocal(todayScoreKey, `${practiceDay()}:${score}`);
-    localHistoryBest = Math.max(localHistoryBest, score);
-    writeLocal(bestScoreKey, String(localHistoryBest));
-  }
-  updatePracticeBest();
+  run.points = score;
   renderSummary(practiceSummary, {
     score, clears: practiceClears, peak: maxCombo,
-    highlight: high && !practiceRecords?.account ? "刷新今日纪录" : ""
+    highlight: run.account === null && score > localTodayBest() ? "刷新今日纪录" : ""
   });
   renderPracticeRecords(practiceResultRecords);
+  syncPracticeResult(run);
 }
 
 async function syncPracticeResult(run) {
   if (!run || run.saving || run.saved || submitting.has(run.id)) return;
   if (!run.start) startPracticeRecording(run);
   run.saving = true;
-  practiceSaveRetry.hidden = true;
-  practiceSaveStatus.hidden = !practiceRecords?.account;
-  practiceSaveStatus.textContent = "正在核对练习成绩…";
-  const stillViewing = () => run === practiceRun && isResult(status);
+  showPracticeSync("pending", run.account ? `正在同步至 ${run.account}…` : "正在确认本局成绩去向…");
+  const stillViewing = () => run === practiceRun && mode === "practice" && isResult(status);
   try {
     const attempt = run.id ? run : await run.start;
     if (!attempt) {
+      saveGuestPractice(run.points);
+      updatePracticeBest();
       if (stillViewing()) {
-        practiceSaveStatus.hidden = false;
-        practiceSaveStatus.textContent = "当前成绩记在本机。登录后可参与全服纪录。";
+        showPracticeSync("local", "本局成绩只记在本机，不会上榜。");
+        renderPracticeRecords(practiceResultRecords);
       }
+      return;
+    }
+    if (!run.points) {
+      if (stillViewing()) showPracticeSync("local", "本局 0 分，未计入练习榜。");
       return;
     }
     rememberResult(run);
@@ -954,14 +1013,15 @@ async function syncPracticeResult(run) {
     practiceRecords = data;
     updatePracticeBest();
     if (stillViewing()) {
-      practiceSaveStatus.hidden = true;
+      showPracticeSynced(data);
       renderPracticeRecords(practiceResultRecords);
     }
-  } catch {
+  } catch (error) {
     if (stillViewing()) {
-      practiceSaveStatus.hidden = false;
-      practiceSaveStatus.textContent = "成绩暂未同步，请检查网络后重试。";
-      practiceSaveRetry.hidden = false;
+      const message = error.status === 401
+        ? `成绩暂未同步，请重新登录${run.account ? " " + run.account : ""}后重试。`
+        : `成绩暂未同步。${error.message || "请检查网络后重试。"}`;
+      showPracticeSync("error", message, true);
     }
   } finally { run.saving = false; }
 }
@@ -1528,6 +1588,7 @@ accountForm.addEventListener("submit", async (event) => {
     passwordInput.value = "";
     practiceRecords = null;
     practiceRecordsRequest = null;
+    updatePracticeBest();
     loadPracticeRecords();
     if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
   } catch (error) {
@@ -1541,6 +1602,7 @@ accountLogout.addEventListener("click", async () => {
     await apiRequest("/api/account/logout", {});
     practiceRecords = null;
     practiceRecordsRequest = null;
+    updatePracticeBest();
     loadPracticeRecords();
     if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
   } catch {

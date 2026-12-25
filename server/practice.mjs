@@ -48,6 +48,9 @@ async function records(db, account, now) {
 }
 
 async function startRun(db, account, body, now) {
+  if (body.username !== undefined && body.username !== account.username) {
+    return json({ error: '当前登录账号已变更，请重新登录后重试。' }, 401);
+  }
   if (!Number.isInteger(body.seed) || body.seed < 1 || body.seed > 0xffffffff) {
     return json({ error: '棋盘编号无效。' }, 400);
   }
@@ -68,7 +71,8 @@ async function finishRun(db, account, body, now) {
   const run = await db.prepare('SELECT * FROM practice_runs WHERE id = ? AND user_id = ? AND expires_at > ?')
     .bind(body.id, account.id, now).first();
   if (!run) return json({ error: '这局练习无法保存。' }, 404);
-  if (run.final_score !== null) return json(await records(db, account, now));
+  const receipt = async score => json({ ...await records(db, account, now), result: { id: run.id, score } });
+  if (run.final_score !== null) return receipt(run.final_score);
 
   let board = decodeBoard(run.board);
   let score = 0;
@@ -95,7 +99,8 @@ async function finishRun(db, account, body, now) {
     db.prepare('UPDATE practice_runs SET final_score = ? WHERE id = ? AND final_score IS NULL').bind(score, run.id)
   ]);
   db.rankCache?.invalidate('practice');
-  return json(await records(db, account, now));
+  const saved = await db.prepare('SELECT final_score FROM practice_runs WHERE id = ?').bind(run.id).first();
+  return receipt(saved.final_score);
 }
 
 export async function practiceApi(request, env) {

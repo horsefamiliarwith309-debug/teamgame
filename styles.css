@@ -592,3 +592,27 @@ a { color: inherit; }
 #report-details .record-line span { min-width: 0; overflow-wrap: anywhere; }
 #report-details .record-line :is(b, strong) { white-space: nowrap; }
 #report-format { margin-left: auto; }
+
+#lobby-practice-account, .practice-account { color: #194f77; font-weight: 750; overflow-wrap: anywhere; }
+.practice-account { margin: 10px 0 0; font-size: 13px; }
+.round-cue-content { text-align: center; max-width: min(90vw, 330px); }
+.round-cue-content strong { display: block; }
+#practice-cue-account {
+  margin: 16px auto 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f1f9ff;
+  color: #163e5b;
+  font-size: 14px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+#practice-save-status {
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #e9f5ff;
+  color: #245477;
+  font-weight: 750;
+}
+#practice-save-status[data-state="saved"] { background: #e4f4e8; color: #24593b; }
+#practice-save-status[data-state="error"] { background: #fff0cf; color: #764313; }
