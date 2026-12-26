@@ -35,7 +35,7 @@ function database() {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
       first: async () => statement.get(...values) ?? null,
-      all: async () => ({ results: statement.all(...values) }),
+      all: () => ({ results: statement.all(...values) }),
       run: async () => statement.run(...values)
     }; } };
   } };
@@ -554,6 +554,9 @@ test('lobby shows live round, personal target and confirmed dead end, replay is 
   assert.equal(before.status, 'available');
   assert.equal(before.week.rank, 2);
   assert.equal(before.week.goal.points, 115);
+  assert.deepEqual(before.lastResult, { roundId: '2026-12-25T00', username: '追分选手', score: 90, rank: 2 });
+  assert.equal((await api('', alice)).previousBest, 97);
+  assert.deepEqual((await api('', bob)).opponents, [{ name: '追分选手', current: false, score: 97 }]);
   assert.equal((await api('/weekly', alice)).mine.goal.points, 115);
   assert.equal((await api('', alice)).goal.points, 115);
   assert.equal((await api('/lobby', null)).week, null);
@@ -582,6 +585,8 @@ test('lobby shows live round, personal target and confirmed dead end, replay is 
   assert.equal(last.status, 'finished');
   assert.equal(last.score, 154);
   assert.equal(last.blocked, true);
+  assert.deepEqual((await api('', bob)).opponents, [{ name: '追分选手', current: true, score: 154 }]);
+  assert.equal((await api('', alice)).previousBest, 97);
   assert.equal((await api('', alice)).replayBoard, board);
   assert.equal((await api('', bob)).replayBoard, null);
   assert.equal((await api('', null)).replayBoard, null);
@@ -725,7 +730,9 @@ test('personal playback requires ownership and a finish, champion film waits for
   assert.equal((await api(publicFilm, null)).status, 403);
   now += 50000;
   const other = await (await api('/start', bob, { roundId })).json();
+  assert.deepEqual((await (await api('', bob)).json()).opponents, []);
   now = attempt.startedAt + 90000;
+  assert.equal((await (await api('/lobby', alice)).json()).lastResult, null);
   const mine = await (await api(film, alice)).json();
   assert.equal(mine.moves.length, 3);
   assert.equal(mine.score, saved.attempt.score);
@@ -735,6 +742,13 @@ test('personal playback requires ownership and a finish, champion film waits for
   now = other.attempt.startedAt + 90000;
   const winner = await (await api(publicFilm, null)).json();
   assert.deepEqual(winner, mine);
+  assert.deepEqual((await (await api('/lobby', alice)).json()).lastResult,
+    { roundId, username: '录像甲', score: mine.score, rank: 1 });
+  assert.equal((await (await api('/lobby', null)).json()).lastResult, null);
+  assert.equal((await (await api('', alice)).json()).previousBest, mine.score);
+  assert.deepEqual((await (await api('', bob)).json()).opponents,
+    [{ name: '录像甲', score: mine.score, current: false }]);
+  assert.deepEqual((await (await api('', null)).json()).opponents, []);
   const past = await (await api('?round=' + roundId, null)).json();
   assert.equal(past.canWatch, true);
   assert.equal(past.canReview, false);
@@ -743,8 +757,10 @@ test('personal playback requires ownership and a finish, champion film waits for
   assert.equal(card.versus.losses, 1);
   assert.ok(!('id' in card || 'board' in card));
   env.sqlite.exec("UPDATE daily_attempts SET excluded=1 WHERE nickname='录像甲'");
+  env.DB.rankCache.invalidate(); // Direct fixture write bypasses adminApi.
   assert.equal((await api(publicFilm, null)).status, 404);
   assert.equal((await api('/profile?name=录像甲', bob)).status, 404);
+  assert.deepEqual((await (await api('', bob)).json()).opponents, []);
 });
 
 test('special puzzle uses a shared board, validates moves and rolls over independently on Monday', async t => {
@@ -788,4 +804,13 @@ test('special puzzle uses a shared board, validates moves and rolls over indepen
   assert.equal(next.total, 0);
   assert.equal(next.week, '2026-12-28');
   assert.notEqual(next.board, puzzle.board);
+  assert.deepEqual(next.weeks, [puzzle.week]);
+  const history = (week, body) => dailyApi(request('/api/daily/special?week=' + week, alice, body), env);
+  const old = await (await history(puzzle.week)).json();
+  assert.equal(old.myRank.score, result.result);
+  assert.equal(old.currentWeek, next.week);
+  assert.equal(old.board, null);
+  assert.equal((await history(puzzle.week, body)).status, 409);
+  assert.equal((await history('2030-01-01')).status, 404);
+  assert.equal(env.sqlite.prepare('SELECT count(*) AS n FROM special_boards').get().n, 2);
 });

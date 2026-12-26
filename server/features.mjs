@@ -6,12 +6,15 @@ function json(data, status = 200) {
 }
 
 const limit = 25;
-export async function special(db, account, window, now, body) {
-  const week = monday(window.day);
+export async function special(db, account, window, now, body, requested) {
+  const currentWeek = monday(window.day);
+  const week = !body && requested ? requested : currentWeek;
+  const { results: archive } = await db.prepare('SELECT week FROM special_boards WHERE week<? ORDER BY week DESC').bind(currentWeek).all();
+  if (week !== currentWeek && !archive.some(row => row.week === week)) return json({ error: '找不到这期挑战。' }, 404);
   const { createSolvableBoard, clearSelection, hasAvailableMove, BOARD_COLUMNS, BOARD_ROWS } = globalThis.FruitBoxEngine;
   const read = () => db.prepare('SELECT board FROM special_boards WHERE week = ?').bind(week).first();
   let puzzle = await read();
-  if (!puzzle) {
+  if (!puzzle && week === currentWeek) {
     const board = createSolvableBoard().board.map(c => c.value).join('');
     await db.prepare('INSERT OR IGNORE INTO special_boards VALUES (?, ?)').bind(week, board).run();
     puzzle = await read();
@@ -49,7 +52,7 @@ export async function special(db, account, window, now, body) {
     FROM special_scores s JOIN accounts a ON a.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=a.id
     WHERE s.week=? AND a.unranked=0 ORDER BY s.score DESC,s.recorded_at,s.user_id
   `).bind(week).all());
-  return json({ week, limit, board: puzzle.board, result, username: account?.username ?? null,
+  return json({ week, currentWeek, weeks: archive.map(row => row.week), limit, board: week === currentWeek ? puzzle.board : null, result, username: account?.username ?? null,
     total: results.length, ...personalize(results, account) });
 }
 

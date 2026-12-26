@@ -15,6 +15,7 @@ const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
+  '/progress.js': ['progress.js', 'application/javascript; charset=utf-8'],
   '/extras.js': ['extras.js', 'application/javascript; charset=utf-8'],
   '/records.js': ['records.js', 'application/javascript; charset=utf-8'],
   '/qr.js': ['node_modules/qrcode-generator/qrcode.js', 'application/javascript; charset=utf-8'],

@@ -8,7 +8,7 @@
     <meta name="supported-color-schemes" content="light">
     <meta name="description" content="凑个十，框选数字，合计为 10 即可消除。">
     <title>凑个十</title>
-    <link rel="stylesheet" href="styles.css?v=31">
+    <link rel="stylesheet" href="styles.css?v=32">
   </head>
   <body>
     <main class="game-page" id="game">
@@ -18,6 +18,7 @@
           <img src="assets/lobby.jpg?v=3" alt="" fetchpriority="high">
         </div>
         <div class="lobby-actions">
+          <div id="last-round" hidden><button type="button"></button><button type="button" aria-label="关闭上场提醒">×</button></div>
           <button type="button" id="learn">框选数字凑成 10　·　三步教学 ›</button>
           <button class="mode-button mode-daily" id="daily-entry" type="button">
             <span aria-hidden="true">🏆</span><span><strong>每日挑战</strong><small>每天两场 · 每场一局</small></span><span aria-hidden="true">›</span>
@@ -67,6 +68,8 @@
           <span id="sprint" aria-hidden="true" hidden></span>
           <span id="daily-sync" role="status" hidden></span>
           <span id="mode-info" hidden></span>
+          <button id="undo" type="button" hidden>↶ 撤销</button>
+          <span id="bonus" role="status" hidden></span>
           <div class="timer-track" id="timer" role="progressbar" aria-label="剩余时间" aria-valuenow="100"><b id="timer-bar"></b></div>
         </div>
         <div class="board-frame">
@@ -83,6 +86,7 @@
               </div>
               <button class="primary-button" id="overlay-action" type="button">再来一局</button>
               <div class="result-links">
+                <button class="text-button" id="practice-repeat" type="button" hidden>原图重练</button>
                 <button class="text-button" id="local-review" type="button" hidden>复盘</button>
                 <button class="text-button" id="practice-share" type="button" hidden>分享战报</button>
                 <button class="text-button" id="replay-back" type="button" hidden>正式战绩</button>
@@ -152,6 +156,7 @@
                   <button class="text-button" id="account-toggle" type="button">注册账号</button>
                 </div>
               </form>
+              <div id="daily-target" hidden></div>
               <p id="daily-goal" hidden></p>
               <button id="daily-start" class="daily-action" type="button" hidden>开始本轮挑战</button>
               <button id="daily-resume" class="daily-action" type="button" hidden>继续本局</button>
@@ -260,8 +265,9 @@
       <header class="daily-nav"><strong id="extra-title"></strong><form method="dialog"><button>关闭</button></form></header>
       <div id="extra-body"></div>
     </dialog>
-    <script src="extras.js?v=1"></script>
-    <script src="app.js?v=28"></script>
+    <script src="extras.js?v=2"></script>
+    <script src="progress.js?v=1"></script>
+    <script src="app.js?v=29"></script>
     <script src="records.js?v=4"></script>
     <script src="qr.js?v=1"></script>
     <script src="share.js?v=4"></script>

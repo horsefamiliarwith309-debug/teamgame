@@ -78,18 +78,8 @@ async function getDayBoard(db, day) {
   return (await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(day).first()).board;
 }
 
-async function getDaily(db, window, account, now, requested, lobby = false) {
-  const historical = lobby ? { results: [] } : await cached(db, 'daily:archive:' + window.roundId, now, 60000, async () => db.prepare(`
-    SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
-    FROM daily_boards AS board
-    LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
-    WHERE board.day < ? AND EXISTS (SELECT 1 FROM daily_attempts AS attempt WHERE attempt.day = board.day)
-    ORDER BY board.day DESC
-  `).bind(window.roundId).all());
-  const roundId = historical.results.some(round => round.roundId === requested) ? requested : window.roundId;
-  const [attempt, ranks] = await Promise.all([
-    account ? getAttempt(db, roundId, account.id) : null,
-    cached(db, 'daily:round:' + roundId, now, 15000, async () => db.prepare(`
+function roundRanks(db, roundId, now) {
+  return cached(db, 'daily:round:' + roundId, now, 15000, async () => db.prepare(`
       WITH results AS (
         SELECT user_id, nickname, avatar, score, started_at,
           COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
@@ -107,7 +97,53 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
       SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
         nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id
       FROM ranked ORDER BY rank
-    `).bind(roundId, now).all())
+    `).bind(roundId, now).all());
+}
+
+async function lastResult(db, account, roundId, now) {
+  if (!account || account.unranked) return null;
+  // A game started just before a change of rounds can still affect the final rank.
+  const last = await db.prepare(`
+    SELECT day FROM daily_attempts WHERE user_id=? AND day<? AND excluded=0
+      AND day GLOB '????-??-??T??' ORDER BY day DESC LIMIT 1
+  `).bind(account.id, roundId).first();
+  if (!last || await db.prepare(`
+    SELECT 1 FROM daily_attempts WHERE day=? AND finished_at IS NULL AND expires_at>? LIMIT 1
+  `).bind(last.day, now).first()) return null;
+  const { results } = await roundRanks(db, last.day, now);
+  const mine = results.find(r => r.user_id === account.id);
+  return mine ? { roundId: last.day, username: account.username, score: mine.score, rank: mine.rank } : null;
+}
+
+async function dailyOpponents(db, account, roundId, ranks, now) {
+  if (!account) return [];
+  const { results } = await cached(db, 'daily:opponents:' + roundId, now, 60000, async () => db.prepare(`
+    SELECT a.id AS user_id,a.username AS name,MAX(d.score) AS best
+    FROM accounts a JOIN daily_attempts d ON a.id=d.user_id
+    WHERE a.unranked=0 AND d.excluded=0 AND d.day<? AND (d.finished_at IS NOT NULL OR d.expires_at<=?)
+    GROUP BY a.id ORDER BY best DESC, a.username
+  `).bind(roundId, now).all());
+  const opponents = new Map();
+  for (const r of ranks) opponents.set(r.user_id, { name: r.nickname, score: r.score, current: true });
+  for (const r of results) {
+    if (!opponents.has(r.user_id)) opponents.set(r.user_id, { name: r.name, score: r.best, current: false });
+  }
+  opponents.delete(account.id);
+  return [...opponents.values()];
+}
+
+async function getDaily(db, window, account, now, requested, lobby = false) {
+  const historical = lobby ? { results: [] } : await cached(db, 'daily:archive:' + window.roundId, now, 60000, async () => db.prepare(`
+    SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
+    FROM daily_boards AS board
+    LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
+    WHERE board.day < ? AND EXISTS (SELECT 1 FROM daily_attempts AS attempt WHERE attempt.day = board.day)
+    ORDER BY board.day DESC
+  `).bind(window.roundId).all());
+  const roundId = historical.results.some(round => round.roundId === requested) ? requested : window.roundId;
+  const [attempt, ranks] = await Promise.all([
+    account ? getAttempt(db, roundId, account.id) : null,
+    roundRanks(db, roundId, now)
   ]);
   const view = attemptView(attempt, now);
   const { myRank, leaderboard } = personalize(ranks.results, account, lobby ? 0 : 50);
@@ -116,6 +152,7 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
     ? await weekly(db, account, window.day, now, null, true) : null;
   if (lobby) {
     return json({
+      lastResult: await lastResult(db, account, roundId, now),
       roundId, nextAt: window.nextAt, serverNow: now, rankedCount,
       status: view?.status ?? 'available', expiresAt: attempt?.expires_at,
       score: view?.score, rank: myRank?.rank, week: stats.mine,
@@ -125,7 +162,7 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
   // Only a player who finished this exact round may see the original grid.
   const original = view?.status === 'finished'
     ? await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(roundId).first() : null;
-  const previous = original && !attempt.excluded && roundId === window.roundId ? await db.prepare(`
+  const previous = account && !attempt?.excluded && roundId === window.roundId ? await db.prepare(`
     SELECT MAX(score) AS best, MAX(max_combo) AS combo FROM daily_attempts
     WHERE user_id=? AND excluded=0 AND day<? AND (finished_at IS NOT NULL OR expires_at<=?)
   `).bind(account.id, roundId, now).first() : null;
@@ -135,9 +172,11 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
   `).bind(roundId, ranks.results[0].user_id, roundId, now).first() : null;
   return json({
     canWatch: Boolean(champion),
-    personalBest: Boolean(previous && attempt.score > (previous.best ?? 0)),
-    firstCentury: Boolean(previous && attempt.score >= 100 && previous.best < 100),
-    comboBest: Boolean(previous && attempt.max_combo >= 5 && attempt.max_combo > (previous.combo ?? 0)),
+    opponents: roundId === window.roundId ? await dailyOpponents(db, account, roundId, ranks.results, now) : [],
+    previousBest: previous?.best ?? null,
+    personalBest: Boolean(original && previous && attempt.score > (previous.best ?? 0)),
+    firstCentury: Boolean(original && previous && attempt.score >= 100 && previous.best < 100),
+    comboBest: Boolean(original && previous && attempt.max_combo >= 5 && attempt.max_combo > (previous.combo ?? 0)),
     day: roundId.slice(0, 10),
     roundId,
     goal: stats?.mine?.goal ?? null,
@@ -292,7 +331,7 @@ export async function dailyApi(request, env) {
   if (request.method === 'GET') {
     if (url.pathname === '/api/daily/playback') return playback(env.DB, account, window, now, url.searchParams);
     if (url.pathname === '/api/daily/profile') return profile(env.DB, account, window, now, url.searchParams.get('name'));
-    if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now);
+    if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now, null, url.searchParams.get('week'));
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {
     return getDaily(env.DB, window, account, now, null, true);

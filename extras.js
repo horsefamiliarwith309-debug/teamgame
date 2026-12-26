@@ -1,8 +1,9 @@
 // The local modes reuse the normal pointer, scoring and animation paths.
 const extraModes = {
   rush: { name: "极速模式", icon: "⚡", ms: 30000, rule: "30 秒冲刺，尽量多消除。" },
-  endless: { name: "无尽模式", icon: "∞", ms: 30000, rule: "开局 30 秒。消除后补数，加时 2 秒，上限 30 秒。" },
-  clean: { name: "全清挑战", icon: "◆", ms: Infinity, rule: "不限时，想办法清空全部 160 格。无解时可重试原图。" },
+  endless: { name: "无尽模式", icon: "∞", ms: 30000, rule: "消除补数，每满 100 分加时从 2 秒逐阶降至 1 秒，上限 30 秒。" },
+  clean: { name: "全清挑战", icon: "◆", ms: Infinity, rule: "不限时清空 160 格，可撤销，自动保存进度。" },
+  training: { name: "重练", ms: window.FruitBoxEngine.ROUND_SECONDS * 1000 },
   special: { name: "每周挑战", icon: "🏅", ms: Infinity, rule: "全员同图，25 次消除比总分。" }
 };
 let weeklyGame, extraMoves = [], localFrames = [], cleanBoard;
@@ -38,8 +39,10 @@ function localModeBest(key) { return Number(readLocal("arcade-best:" + key)) || 
 document.querySelector("#arcade-open").onclick = () => {
   panel("更多玩法");
   for (const [key, item] of Object.entries(extraModes)) {
+    if (!item.icon) continue;
     const btn = action("", () => {
       if (key === "special") return openSpecial();
+      if (key === "clean") return openClean();
       extraDialog.close();
       cleanBoard = null;
       beginRound(false, key);
@@ -47,28 +50,43 @@ document.querySelector("#arcade-open").onclick = () => {
     const best = localModeBest(key);
     const body = document.createElement("span");
     body.append(rankText("strong", "", item.name), rankText("small", "", item.rule));
-    if (best && key !== "special") body.append(rankText("b", "", "本机最佳 " + best + " 分"));
+    if (key === "clean" && readLocal(cleanKey)) body.append(rankText("b", "", "有未完成的挑战 · 继续 ›"));
+    if (key === "clean" && cleanStats().count) body.append(rankText("b", "", cleanRecord(cleanStats())));
+    else if (best && key !== "special") body.append(rankText("b", "", "本机最佳 " + best + " 分"));
+    if (key === "endless" && localModeBest("survival")) body.append(rankText("b", "", "最长存活 " + (localModeBest("survival") / 1000).toFixed(1) + " 秒"));
     btn.append(rankText("span", "arcade-icon", item.icon), body, rankText("span", "", "›"));
     extraBody.append(btn);
   }
+  if (rushRows().length) extraBody.append(action("极速历史纪录", rushHistory, "text-button"));
   extraBody.append(caption("前三种玩法只在本机记分。每周挑战有独立排行。"));
 };
 document.querySelector("#special-open").onclick = openSpecial;
-async function openSpecial() {
+async function openSpecial(week) {
+  const query = typeof week === "string" ? "?week=" + encodeURIComponent(week) : "";
   const request = panel("每周挑战");
-  extraBody.append(caption("正在获取本周棋盘…"));
+  extraBody.append(caption("正在加载每周挑战…"));
   try {
-    const data = await apiRequest("/api/daily/special");
+    const data = await apiRequest("/api/daily/special" + query);
     if (request !== extraRequest) return;
-    weeklyGame = data;
+    const past = data.currentWeek !== data.week;
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label", "选择每周挑战期次");
+    picker.add(new Option("本周 · " + data.currentWeek, data.currentWeek));
+    for (const id of data.weeks) picker.add(new Option("往期 · " + id, id));
+    picker.value = data.week;
+    picker.onchange = () => openSpecial(picker.value);
     const start = action(data.username ? "开始挑战" : "游客试玩 · 不上榜", () => {
       extraDialog.close();
+      weeklyGame = data;
       beginRound(false, "special");
     });
     const end = new Date(Date.parse(data.week) + 6 * 86400000).toISOString().slice(5, 10);
-    extraBody.replaceChildren(rankText("strong", "", "🏅 " + data.week + " 至 " + end),
-      caption("每周一北京时间零点换图。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可反复挑战，登录后取本周最高分，同分并列。"), start);
-    if (!data.username) extraBody.append(action("先登录再挑战", () => {
+    extraBody.replaceChildren();
+    if (data.weeks.length) extraBody.append(picker);
+    extraBody.append(rankText("strong", "", "🏅 " + data.week + " 至 " + end));
+    if (past) extraBody.append(caption("本期已结束，以下为最终排行。"));
+    else extraBody.append(caption("每周一北京时间零点换图。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可反复挑战，登录后取本周最高分，同分并列。"), start);
+    if (!past && !data.username) extraBody.append(action("先登录再挑战", () => {
       extraDialog.close();
       openPracticeLogin(true);
     }, "text-button"));
@@ -76,9 +94,9 @@ async function openSpecial() {
     extraBody.append(rankText("h3", "", "每周挑战排行 · " + data.total + " 人"));
     const list = rankText("ol", "rank-list", "");
     for (const row of data.leaderboard) list.append(rankEntry(row, false, true));
-    extraBody.append(data.total ? list : caption("本周还没有成绩，来拿下第一名吧。"));
+    extraBody.append(data.total ? list : caption(past ? "本期没有上榜成绩。" : "本周还没有成绩，来拿下第一名吧。"));
   } catch {
-    if (request === extraRequest) extraBody.replaceChildren(action("网络异常，重新加载", openSpecial));
+    if (request === extraRequest) extraBody.replaceChildren(action("网络异常，重新加载", () => openSpecial(week)));
   }
 }
 
@@ -89,53 +107,58 @@ function refill(removed) {
     const { id, column } = removed[0];
     game.board[id].value = 10 - game.board[id + (column ? -1 : 1)].value;
   }
-  remainingMs = Math.min(extraModes.endless.ms, Math.max(0, deadline - Date.now()) + 2000);
-  deadline = Date.now() + remainingMs;
+  extendEndless(removed.length);
 }
 
 function finishExtra() {
-  const item = extraModes[mode];
   const previous = localModeBest(mode);
-  const record = mode !== "special" && score > previous;
-  const clean = mode === "clean";
+  const record = !["special", "training"].includes(mode) && score > previous;
   if (record) writeLocal("arcade-best:" + mode, String(score));
-  overlayTitle.textContent = status === "complete" ? "全部清除！" : item.name;
-  overlayAction.textContent = clean ? "再试原图" : "再来一局";
-  const highlight = status === "blocked" ? "已无可消除组合" : record ? "✦ 刷新本机最佳" : "";
-  renderSummary(practiceSummary, { score, clears: practiceClears, peak: maxCombo, highlight,
-    metric: mode === "special" ? ["消除上限", weeklyGame.limit + " 次"] : ["本机最佳", Math.max(score, previous) + " 分"] });
-  practiceResultRecords.replaceChildren();
+  overlayTitle.textContent = status === "complete" ? "全部清除！" : extraModes[mode].name;
+  overlayAction.textContent = mode === "clean" ? "再试原图" : mode === "training" ? "再练一次" : "再来一局";
+  const summary = {
+    score, clears: practiceClears, peak: maxCombo,
+    highlight: status === "blocked" ? "已无可消除组合" : record ? "✦ 刷新本机最佳" : "",
+    metric: ["本机最佳", Math.max(score, previous) + " 分"]
+  };
+  const results = practiceResultRecords;
+  results.replaceChildren();
+  if (mode === "clean") {
+    const stats = cleanStats();
+    if (status === "complete") {
+      stats.count++;
+      if (!stats.best || practiceClears < stats.best) {
+        stats.best = practiceClears;
+        summary.highlight = "✦ 最少步数新纪录";
+      }
+      writeLocal("arcade-clean-stats", JSON.stringify(stats));
+    } else results.append(action("撤销上一步", undoClean, "text-button"));
+    summary.metric = ["最少步数", stats.best ? stats.best + " 步" : "—"];
+    results.append(caption("本局 " + practiceClears + " 步 · 累计全清 " + stats.count + " 次"),
+      action("换一张新图", () => { cleanBoard = null; restartLocal(); }, "text-button"));
+  } else if (mode === "endless") {
+    const longest = Math.max(playedMs(), localModeBest("survival"));
+    writeLocal("arcade-best:survival", String(longest));
+    summary.metric = ["存活时间", (playedMs() / 1000).toFixed(1) + " 秒"];
+    results.append(caption("第 " + (stageFor(score) + 1) + " 阶 · 最长存活 " + (longest / 1000).toFixed(1) + " 秒 · 最高 " + Math.max(score, previous) + " 分"));
+  } else if (mode === "rush") {
+    const rate = score / Math.max(.001, playedMs() / 1000);
+    const rows = [{ at: Date.now(), score, rate }, ...rushRows()].slice(0, 20);
+    writeLocal("arcade-rush-history", JSON.stringify(rows));
+    summary.metric = ["每秒得分", rate.toFixed(2)];
+    results.append(action("极速历史纪录 · 最佳 " + Math.max(score, previous) + " 分", rushHistory, "text-button"));
+  } else if (mode === "training") {
+    summary.metric = ["本次新增", "+" + (score - trainingStart.points)];
+    results.append(caption("从 " + trainingStart.points + " 分开始练习，不计入任何排行。"));
+  } else if (mode === "special") {
+    summary.metric = ["剩余步数", (weeklyGame.limit - practiceClears) + " 步"];
+    finishWeekly();
+  }
+  renderSummary(practiceSummary, summary);
   if (record || status === "complete") celebrateBest(practiceSummary);
-  if (clean) practiceResultRecords.append(action("换一张新图", () => {
-    cleanBoard = null;
-    restartLocal();
-  }, "text-button"));
   if (mode === "endless") {
     practiceSummary.querySelector(".summary-progress").hidden = true;
     practiceSummary.querySelector(".summary-score span").textContent = " 分";
-  }
-  if (mode !== "special") return;
-  const moves = extraMoves;
-  const { week, username } = weeklyGame;
-  const retry = action("重试保存", save, "text-button");
-  retry.hidden = true;
-  practiceResultRecords.append(retry, action("查看每周排行", openSpecial, "text-button"));
-  if (score && username) save();
-  else showPracticeSync("local", username ? "0 分未上榜" : "游客试玩，未计入排行。");
-  async function save() {
-    retry.hidden = true;
-    showPracticeSync("pending", "正在核对本周成绩…");
-    try {
-      const data = await apiRequest("/api/daily/special", { week, username, moves });
-      if (moves !== extraMoves || mode !== "special" || !isResult(status)) return;
-      weeklyGame.myRank = data.myRank;
-      bestElement.textContent = data.myRank?.score ?? "—";
-      showPracticeSync("saved", data.myRank ? "本周最佳 " + data.myRank.score + " 分 · 第 " + data.myRank.rank + " 名" : "已核对，未参与排名");
-    } catch (error) {
-      if (moves !== extraMoves || mode !== "special" || !isResult(status)) return;
-      showPracticeSync("error", error.status ? error.message : "暂未同步，请检查网络。");
-      retry.hidden = error.status === 409;
-    }
   }
 }
 
@@ -281,22 +304,35 @@ function showFilm(frames, label, finalScore) {
   let index = 0;
   const prev = action("上一步", () => seek(index - 1), "text-button");
   const next = action("下一步", () => seek(index + 1), "text-button");
+  const speed = document.createElement("select");
+  speed.setAttribute("aria-label", "播放倍速");
+  for (const n of [.5, 1, 2, 4]) speed.add(new Option(n + "×", String(n)));
+  speed.value = "1";
+  function schedule() {
+    clearTimeout(filmTimer);
+    filmTimer = setTimeout(() => {
+      index++;
+      draw();
+      if (index === frames.length - 1) stop();
+      else schedule();
+    }, 900 / Number(speed.value));
+  }
+  speed.onchange = () => { if (filmTimer) schedule(); };
   const play = action("播放", () => {
     if (filmTimer) return stop();
     if (index === frames.length - 1) index = 0;
     play.textContent = "暂停";
     draw();
-    function advance() {
-      if (index < frames.length - 1) {
-        index++;
-        draw();
-        filmTimer = setTimeout(advance, 900);
-      } else stop();
-    }
-    filmTimer = setTimeout(advance, 900);
+    schedule();
   });
+  const misses = frames.flatMap((f, i) => f.sum !== 10 ? [i] : []);
+  const jump = action("下个失误", () => seek(misses.find(i => i > index) ?? misses[0]), "text-button");
+  jump.hidden = !misses.length;
+  const train = action("从这一步重玩", () => { stop(); trainFrom(frames[index].board); });
   controls.append(prev, play, next);
-  extraBody.append(info, board, slider, controls, caption("共 " + frames.length + " 步 · 最终 " + finalScore + " 分 · 按操作顺序回看"));
+  const tools = rankText("div", "film-tools", "");
+  tools.append(speed, jump, train);
+  extraBody.append(info, board, slider, controls, tools, caption("最终 " + finalScore + " 分 · 从操作前的棋盘重练 90 秒，不计榜"));
   function stop() {
     clearTimeout(filmTimer);
     filmTimer = null;
