@@ -294,6 +294,9 @@ function showFilm(frames, label, finalScore) {
   panel(label);
   if (!frames.length) return extraBody.append(caption("本局没有可回看的操作。"));
   const board = rankText("div", "film-grid", "");
+  const tiles = Array.from({ length: TOTAL_APPLES }, () => document.createElement("span"));
+  board.append(...tiles);
+  let previousFrame;
   const info = rankText("strong", "film-info", "");
   const slider = document.createElement("input");
   slider.type = "range";
@@ -349,8 +352,13 @@ function showFilm(frames, label, finalScore) {
     info.textContent = (index + 1) + "/" + frames.length + "　" + (hit
       ? f.points + " → " + (f.points + f.marks.length) + " 分" : "失误 · 合计 " + f.sum)
       + (f.at != null ? "　" + (f.at / 1000).toFixed(1) + " 秒" : "");
-    board.replaceChildren(...Array.from(f.board, (value, i) =>
-      rankText("span", f.marks.includes(i) ? (hit ? "film-hit" : "film-miss") : "", value === "0" ? "" : value)));
+    for (let i = 0; i < tiles.length; i++) {
+      const digit = f.board[i];
+      if (digit !== previousFrame?.board[i]) tiles[i].textContent = digit === "0" ? "" : digit;
+    }
+    if (previousFrame) for (const i of previousFrame.marks) tiles[i].className = "";
+    for (const i of f.marks) tiles[i].className = hit ? "film-hit" : "film-miss";
+    previousFrame = f;
     slider.value = index;
     prev.disabled = !index;
     next.disabled = index === frames.length - 1;

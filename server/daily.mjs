@@ -4,7 +4,7 @@ import { special, playback, profile } from './features.mjs';
 import { weekly, personal } from './records.mjs';
 import { getAccount } from './account.mjs';
 
-const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, clearSelection, hasAvailableMove, createSolvableBoard } = globalThis.FruitBoxEngine;
+const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, inspectSelection, clearSelection, hasAvailableMove, createSolvableBoard } = globalThis.FruitBoxEngine;
 const ROUND_MS = ROUND_SECONDS * 1000;
 const ROUND_WINDOW_MS = 12 * 60 * 60 * 1000;
 const BEIJING_OFFSET = 8 * 60 * 60 * 1000;
@@ -197,40 +197,34 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
 async function getHonors(db, window, now) {
   const { results } = await cached(db, 'daily:honors:' + window.roundId, now, 60000, async () => db.prepare(`
     WITH eligible AS (
-      SELECT day, user_id, nickname, avatar, score, started_at,
-        COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
-      FROM daily_attempts AS attempt
-      WHERE day < ? AND score > 0 AND excluded = 0
-      AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
-      AND NOT EXISTS (
-        SELECT 1 FROM daily_attempts AS active
-        WHERE active.day = attempt.day AND active.excluded = 0
-        AND active.user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
-        AND active.finished_at IS NULL AND active.expires_at > ?
+      SELECT day FROM daily_boards WHERE day < ? AND day NOT IN (
+        SELECT day FROM daily_attempts WHERE finished_at IS NULL AND expires_at > ? AND excluded = 0
+        AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
       )
-    ), ranked AS (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY day ORDER BY ${RANK_ORDER}) AS rank,
-        COUNT(*) OVER (PARTITION BY day) AS entrants
+    ), podium AS MATERIALIZED (
+      -- Seek both ends of the round's score index and break ties in reverse for last place.
+      SELECT day,
+        (SELECT user_id FROM daily_attempts WHERE day = eligible.day AND excluded = 0 AND score > 0
+          AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
+          ORDER BY score DESC, COALESCE(last_score_at, expires_at) - started_at, started_at, user_id LIMIT 1) AS winner,
+        (SELECT user_id FROM daily_attempts WHERE day = eligible.day AND excluded = 0 AND score > 0
+          AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
+          ORDER BY score, COALESCE(last_score_at, expires_at) - started_at DESC, started_at DESC, user_id DESC LIMIT 1) AS tail
       FROM eligible
-    ), awards AS (
-      SELECT user_id, day, nickname, avatar,
-        CASE WHEN rank = 1 THEN 'crowns' ELSE 'tails' END AS category
-      FROM ranked WHERE entrants >= 2 AND (rank = 1 OR rank = entrants)
-      UNION ALL
-      SELECT user_id, day, nickname, avatar, 'regulars'
-      FROM (
-        SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id, substr(day, 1, 10) ORDER BY day DESC) AS attendance
-        FROM eligible
-      ) WHERE attendance = 1
     ), totals AS (
-      SELECT category, user_id, nickname, avatar,
-        COUNT(*) OVER (PARTITION BY category, user_id) AS count,
-        ROW_NUMBER() OVER (PARTITION BY category, user_id ORDER BY day DESC) AS latest
-      FROM awards
+      SELECT 'crowns' AS category, winner AS user_id, MAX(day) AS latest, COUNT(*) AS count
+      FROM podium WHERE winner <> tail GROUP BY winner
+      UNION ALL
+      SELECT 'tails', tail, MAX(day), COUNT(*) FROM podium WHERE winner <> tail GROUP BY tail
+      UNION ALL
+      SELECT 'regulars', user_id, MAX(day), COUNT(DISTINCT substr(day, 1, 10))
+      FROM daily_attempts WHERE day IN (SELECT day FROM eligible) AND excluded = 0 AND score > 0
+        AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
+      GROUP BY user_id
     ), places AS (
       SELECT category, user_id, nickname, avatar, count,
         ROW_NUMBER() OVER (PARTITION BY category ORDER BY count DESC, nickname ASC) AS rank
-      FROM totals WHERE latest = 1
+      FROM totals JOIN daily_attempts USING (user_id) WHERE day = latest
     )
     SELECT category, nickname, avatar, count, rank,
       (SELECT title FROM player_profiles WHERE user_id = places.user_id) AS title
@@ -291,10 +285,11 @@ async function recordMove(db, userId, body, now) {
   const replay = JSON.parse(attempt.replay);
   const recording = replay.length === revision;
   for (const selection of selections) {
-    const result = clearSelection(cells, selection);
+    const inspected = inspectSelection(cells, selection);
+    const result = clearSelection(cells, selection, inspected);
     if (!result.cleared) return json({ attempt: attemptView(attempt, now), accepted: false });
     if (recording) {
-      const removed = cells.filter(cell => cell.active && !result.board[cell.id].active);
+      const removed = inspected.apples;
       const rows = removed.map(cell => cell.row);
       const cols = removed.map(cell => cell.column);
       replay.push([Math.min(...rows), Math.max(...cols) + 1, Math.max(...rows) + 1, Math.min(...cols), now - attempt.started_at]);

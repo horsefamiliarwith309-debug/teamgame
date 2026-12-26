@@ -229,11 +229,12 @@ function goalText(goal) {
   return goal.points === 2 ? "本场得分即可增加周积分" : `本场 ${goal.points} 分起可提高周积分`;
 }
 
-function drawLobby() {
+function drawLobby(clockOnly = false) {
   const data = lobbyData;
-  showLastRound(data?.lastResult);
-  lobbyWeek.hidden = !data?.week && !data?.participants;
-  lobbyTitle.textContent = "每日挑战";
+  if (!clockOnly) {
+    lobbyWeek.hidden = !data?.week && !data?.participants;
+    lobbyTitle.textContent = "每日挑战";
+  }
   if (!data) {
     lobbyDetail.textContent = "每天两场 · 每场一局";
     return;
@@ -242,11 +243,11 @@ function drawLobby() {
   const period = data.roundId.endsWith("T00") ? "上午场" : "下午场";
   const done = data.status === "finished";
   if (data.status === "playing") {
-    lobbyTitle.textContent = "继续挑战";
+    if (!clockOnly) lobbyTitle.textContent = "继续挑战";
     const seconds = Math.max(0, Math.ceil((data.expiresAt - now) / 1000));
     lobbyDetail.textContent = `${period} · 已得 ${data.score} 分 · 剩 ${seconds} 秒`;
   } else if (done) {
-    lobbyTitle.textContent = data.rank ? `${period}第 ${data.rank} 名` : `${period}已完赛`;
+    if (!clockOnly) lobbyTitle.textContent = data.rank ? `${period}第 ${data.rank} 名` : `${period}已完赛`;
     const left = Math.max(0, Math.ceil((data.nextAt - now) / 1000));
     const clock = [Math.floor(left / 3600), Math.floor(left / 60) % 60, left % 60]
       .map(n => String(n).padStart(2, "0")).join(":");
@@ -254,7 +255,7 @@ function drawLobby() {
   } else {
     lobbyDetail.textContent = `${period} · ${data.rankedCount} 人完赛 · 限一次`;
   }
-  if (lobbyWeek.hidden) return;
+  if (clockOnly || lobbyWeek.hidden) return;
   const mine = data.week;
   lobbyWeek.firstElementChild.textContent = mine ? `本周累计第 ${mine.rank} 名 · ${mine.score} 分` : `本周 ${data.participants} 人上榜`;
   const message = mine && !done ? goalText(mine.goal) : "";
@@ -265,7 +266,7 @@ function drawLobby() {
 async function refreshLobby(force = false) {
   if (status !== "intro" || document.hidden) return;
   if (!force && Date.now() < lobbyNextFetch) {
-    if (lobbyData && lobbyData.status !== "available") drawLobby();
+    if (lobbyData && lobbyData.status !== "available") drawLobby(true);
     return;
   }
   const id = ++lobbyRequest;
@@ -283,6 +284,7 @@ async function refreshLobby(force = false) {
     lobbyData = null;
     lobbyNextFetch = Date.now() + 15000;
   }
+  showLastRound(lobbyData?.lastResult);
   drawLobby();
 }
 
@@ -329,7 +331,7 @@ function playClearSound() {
   }
 }
 
-function renderBoard() {
+function renderBoard(changed = game.board) {
   if (!boardCells.length) {
     for (const apple of game.board) {
       const cell = document.createElement("span");
@@ -343,8 +345,9 @@ function renderBoard() {
     }
     boardElement.append(selectionBox);
   }
-  for (const apple of game.board) {
-    const tile = boardCells[apple.id];
+  for (const { id } of changed) {
+    const apple = game.board[id];
+    const tile = boardCells[id];
     if (tile.apple === apple) continue;
     tile.apple = apple;
     const { cell, value } = tile;
@@ -552,6 +555,7 @@ function setStatus(nextStatus) {
   boardElement.tabIndex = playing ? 0 : -1;
   if (status === "intro") {
     updateArcadeEntry();
+    showLastRound(null);
     updatePracticeBest();
     lobbyData = null;
     drawLobby();
@@ -721,7 +725,7 @@ function applySelection(selection) {
     return;
   }
   if (mode === "daily") {
-    submitDailyMove(selection, result);
+    submitDailyMove(selection, result, inspected.apples);
     return;
   }
   game = { ...game, board: result.board };
@@ -736,7 +740,7 @@ function applySelection(selection) {
   if (extraModes[mode]) renderTimer();
   if (practiceRun?.checkpoint) rememberResult(practiceRun, deadline);
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
-  renderBoard();
+  renderBoard(inspected.apples);
   celebrateClear();
   if (mode === "clean") {
     extraMoves.at(-1).push(maxCombo);
@@ -849,9 +853,14 @@ function countActivity(kind) {
   apiRequest("/api/daily/activity", { kind }).catch(() => {});
 }
 
-function loadPracticeRecords() {
-  if (practiceRecordsRequest) return practiceRecordsRequest;
-  const request = apiRequest("/api/practice")
+function loadPracticeRecords(full = false) {
+  if (practiceRecordsRequest) {
+    if (!full) return practiceRecordsRequest;
+    // The player may open the leaderboard before the lobby summary arrives.
+    return practiceRecordsRequest.then(data => data && !data.today.leaderboard && status === "practice-records"
+      ? loadPracticeRecords(true) : data);
+  }
+  const request = apiRequest(full ? "/api/practice" : "/api/practice?view=summary")
     .then(data => {
       if (request !== practiceRecordsRequest) return null;
       practiceRecords = data;
@@ -902,6 +911,10 @@ function renderPracticeRecords(container) {
     if (today?.myRank) container.append(rankText("p", "rank-goal", `今日练习最佳 · 第 ${today.myRank.rank} 名`));
     return;
   }
+  if (practiceRecordsRequest && !today?.leaderboard) {
+    container.append(caption("正在加载排行…"));
+    return;
+  }
   renderPracticeBoard(today, data?.history);
 }
 
@@ -945,8 +958,9 @@ function renderPracticeBoard(today, history) {
 
 async function openPracticeRecords() {
   setStatus("practice-records");
+  const loading = loadPracticeRecords(true);
   renderPracticeRecords(practiceRecordsContent);
-  await loadPracticeRecords();
+  await loading;
   if (status === "practice-records") {
     practiceRecordsLogin.hidden = Boolean(practiceRecords?.account);
     renderPracticeRecords(practiceRecordsContent);
@@ -1007,7 +1021,7 @@ function rememberResult(run, due = 0) {
 async function submitPracticeResult(attempt) {
   submitting.add(attempt.id);
   try {
-    const data = await apiRequest("/api/practice/finish", { id: attempt.id, moves: attempt.moves });
+    const data = await apiRequest("/api/practice/finish", { id: attempt.id, moves: attempt.moves, view: "summary" });
     if (data.result?.id !== attempt.id || !Number.isInteger(data.result.score)) {
       throw new Error("服务器未确认本局成绩，请重试。");
     }
@@ -1426,7 +1440,7 @@ function recoverDaily(attempt, saved) {
 function encodeBoard(board) {
   return board.map(cell => cell.active ? cell.value : 0).join("");
 }
-function submitDailyMove(selection, result) {
+function submitDailyMove(selection, result, changed) {
   const breakCombo = lastClearAt === null || nextCombo(combo, performance.now() - lastClearAt) === 1;
   pendingDailyMoves.push({
     selection: { ...selection, breakCombo }, after: encodeBoard(result.board), score: score + result.cleared
@@ -1435,7 +1449,7 @@ function submitDailyMove(selection, result) {
   score += result.cleared;
   persistDaily();
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
-  renderBoard();
+  renderBoard(changed);
   if (!dailySave) dailySave = saveDailyMoves(pendingDailyMoves);
   celebrateClear();
 }

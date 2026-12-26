@@ -10,32 +10,37 @@ function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-async function records(db, account, now) {
+async function records(db, account, now, summary = false) {
   const day = beijingDay(now);
   async function leaderboard(forDay) {
     const key = 'practice:' + (forDay ? day : 'history');
+    // Daily records already have a unique (day, user_id) key. For history,
+    // seek each player's best eligible record instead of sorting every run.
+    const source = forDay
+      ? `SELECT username, avatar, user_id, score, recorded_at
+         FROM practice_records JOIN accounts ON accounts.id = user_id
+         WHERE day = ? AND excluded = 0 AND unranked = 0`
+      : `SELECT username, avatar, user_id, score, recorded_at FROM accounts a JOIN practice_records p
+          ON p.user_id = a.id AND p.day = (
+            SELECT day FROM practice_records WHERE user_id = a.id AND excluded = 0
+            ORDER BY score DESC, recorded_at LIMIT 1
+          ) WHERE a.unranked = 0`;
     const { results } = await cached(db, key, now, 30000, async () => db.prepare(`
-      WITH scores AS (
-        SELECT user_id, score, recorded_at,
-          ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY score DESC, recorded_at) AS personal_rank
-        FROM practice_records
-        WHERE excluded = 0 ${forDay ? 'AND day = ?' : ''}
-      ), ranked AS (
+      WITH scores AS (${source}), ranked AS (
         SELECT username, avatar, score, user_id,
           ROW_NUMBER() OVER (ORDER BY score DESC, recorded_at, user_id) AS rank,
           COUNT(*) OVER () AS total
-        FROM scores JOIN accounts ON accounts.id = scores.user_id
-        WHERE personal_rank = 1 AND accounts.unranked = 0
+        FROM scores
       )
       SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title, username, avatar, score, rank, total, user_id
       FROM ranked ORDER BY rank
     `).bind(...(forDay ? [day] : [])).all());
-    const { myRank, leaderboard } = personalize(results, account);
+    const { myRank, leaderboard } = personalize(results, account, summary ? 0 : 50);
     const top = results[0];
     return {
       personal: myRank?.score ?? 0,
       global: top ? { username: top.username, avatar: top.avatar, score: top.score } : null,
-      myRank, total: top?.total ?? 0, leaderboard
+      myRank, total: top?.total ?? 0, leaderboard: summary ? undefined : leaderboard
     };
   }
   const [today, history] = await Promise.all([leaderboard(day), leaderboard(null)]);
@@ -71,7 +76,7 @@ async function finishRun(db, account, body, now) {
   const run = await db.prepare('SELECT * FROM practice_runs WHERE id = ? AND user_id = ? AND expires_at > ?')
     .bind(body.id, account.id, now).first();
   if (!run) return json({ error: '这局练习无法保存。' }, 404);
-  const receipt = async score => json({ ...await records(db, account, now), result: { id: run.id, score } });
+  const receipt = async score => json({ ...await records(db, account, now, body.view === 'summary'), result: { id: run.id, score } });
   if (run.final_score !== null) return receipt(run.final_score);
 
   let board = decodeBoard(run.board);
@@ -109,7 +114,7 @@ export async function practiceApi(request, env) {
   const db = env.DB;
   if (!db) return json({ error: '练习纪录暂时无法连接。' }, 503);
   const account = await getAccount(request, db);
-  if (request.method === 'GET' && url.pathname === '/api/practice') return json(await records(db, account, now));
+  if (request.method === 'GET' && url.pathname === '/api/practice') return json(await records(db, account, now, url.searchParams.get('view') === 'summary'));
   if (request.method !== 'POST' || !['/api/practice/start', '/api/practice/finish'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);
   }

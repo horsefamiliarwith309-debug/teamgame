@@ -8,6 +8,14 @@ const showTeamReport = (() => {
   const details = document.querySelector("#report-details");
   const format = document.querySelector("#report-format");
   let file;
+  let previewId = 0;
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    previewId++;
+    file = null;
+    image.removeAttribute("src");
+    save.removeAttribute("href");
+  });
 
   function setTextMode(active) {
     image.hidden = active;
@@ -132,21 +140,42 @@ const showTeamReport = (() => {
     document.querySelector("#share-title").textContent = data.team ? "团队周报" : "分享战报";
     save.download = data.team ? "凑个十周报-" + data.team.week + ".png" : "凑个十战报.png";
     if (data.account || (data.team && (practiceRecords?.account || dailyData?.account))) countActivity(data.team ? "report" : "card");
-    image.src = save.href = canvas.toDataURL("image/png");
+    const id = ++previewId;
     image.alt = text.value;
     send.hidden = text.hidden = true;
-    format.hidden = !data.team;
-    setTextMode(false);
+    image.hidden = details.hidden = save.hidden = format.hidden = true;
+    note.textContent = "正在生成图片…";
     dialog.showModal();
     dialog.scrollTop = 0;
-    if (navigator.share && navigator.canShare) {
-      const src = image.src;
-      canvas.toBlob(blob => {
-        if (!blob || src !== image.src) return;
-        file = new File([blob], save.download, { type: blob.type });
-        send.hidden = !navigator.canShare({ files: [file] });
-      });
+    const active = () => id === previewId && dialog.open;
+    function ready(url) {
+      if (!active()) return;
+      image.src = save.href = url;
+      save.hidden = false;
+      format.hidden = !data.team;
+      setTextMode(false);
     }
+    // Encode once off the main interaction path. Keep a data URL for long-press
+    // saving in embedded browsers, and reuse the PNG blob for native sharing.
+    function fallback() {
+      if (active()) ready(canvas.toDataURL("image/png"));
+    }
+    if (!canvas.toBlob) return fallback();
+    canvas.toBlob(blob => {
+      if (!active()) return;
+      if (!blob) return fallback();
+      const reader = new FileReader();
+      reader.onerror = fallback;
+      reader.onload = () => {
+        if (!active()) return;
+        ready(reader.result);
+        if (navigator.share && navigator.canShare) {
+          file = new File([blob], save.download, { type: blob.type });
+          send.hidden = !navigator.canShare({ files: [file] });
+        }
+      };
+      reader.readAsDataURL(blob);
+    }, "image/png");
   }
   const home = location.origin + location.pathname;
   document.querySelector("#daily-share").onclick = () => {

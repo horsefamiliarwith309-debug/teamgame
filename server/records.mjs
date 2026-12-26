@@ -97,20 +97,25 @@ export async function personal(db, account, window, now) {
     )
     SELECT COUNT(*) AS days FROM runs GROUP BY run ORDER BY days DESC LIMIT 1
   `).bind(account.id, now).first();
+  // Check only the rounds this player entered. The day/score index finds the
+  // winner without ranking every historical attempt on each personal request.
   const wins = await db.prepare(`
-    WITH games AS (
-      SELECT day, user_id, ROW_NUMBER() OVER (PARTITION BY day ORDER BY score DESC,
-        COALESCE(last_score_at, expires_at) - started_at, started_at, user_id) AS rank,
-        COUNT(*) OVER (PARTITION BY day) AS players
-      FROM daily_attempts JOIN accounts ON accounts.id = user_id
-      WHERE day < ? AND score > 0 AND excluded = 0 AND unranked = 0
-    )
-    SELECT COUNT(*) AS count FROM games WHERE user_id = ? AND rank = 1 AND players >= 2
-    AND NOT EXISTS (
-      SELECT 1 FROM daily_attempts a JOIN accounts ON accounts.id = a.user_id
-      WHERE a.day = games.day AND a.finished_at IS NULL AND a.expires_at > ? AND a.excluded = 0 AND unranked = 0
-    )
-  `).bind(window.roundId, account.id, now).first();
+    SELECT COUNT(*) AS count FROM daily_attempts me
+    WHERE me.user_id = ? AND me.day < ? AND me.excluded = 0 AND me.score > 0
+      AND me.day NOT IN (
+        SELECT day FROM daily_attempts JOIN accounts ON accounts.id = user_id
+        WHERE finished_at IS NULL AND expires_at > ? AND excluded = 0 AND unranked = 0
+      )
+      AND me.user_id = (
+        SELECT user_id FROM daily_attempts JOIN accounts ON accounts.id = user_id
+        WHERE day = me.day AND score > 0 AND excluded = 0 AND unranked = 0
+        ORDER BY score DESC, COALESCE(last_score_at, expires_at) - started_at, started_at, user_id LIMIT 1
+      )
+      AND EXISTS (
+        SELECT 1 FROM daily_attempts JOIN accounts ON accounts.id = user_id
+        WHERE day = me.day AND user_id <> me.user_id AND score > 0 AND excluded = 0 AND unranked = 0
+      )
+  `).bind(account.id, window.roundId, now).first();
   const recent = await db.prepare(`
     SELECT day AS roundId, score, max_combo AS combo FROM daily_attempts
     WHERE user_id = ? AND excluded = 0 AND (finished_at IS NOT NULL OR expires_at <= ?)

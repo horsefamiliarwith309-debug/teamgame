@@ -81,7 +81,7 @@ const server = createServer(async (req, res) => {
       }
       body = Buffer.concat(chunks);
     }
-    const response = await app.fetch(new Request(target, { method, headers, body }), { DB });
+    const response = await app.fetch(new Request(target, { method, headers, body }), { DB, precompressed: true });
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch {

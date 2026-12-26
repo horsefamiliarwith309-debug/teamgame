@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 
 globalThis.window = globalThis;
 await import("../engine.js");
@@ -19,8 +20,12 @@ assert.equal(nextCombo(0, 0), 1);
 assert.equal(nextCombo(2, 3000), 3);
 assert.equal(nextCombo(3, 3001), 1);
 
+// Freeze the pre-optimization sequence, including solution order. Existing
+// practice runs must produce the same board on client and server.
+const fixtures = createHash("sha256");
 for (let seed = 1; seed <= 50; seed++) {
   const first = createSolvableBoard(seed * 7919);
+  fixtures.update(JSON.stringify(first));
   const second = createSolvableBoard(seed * 7919);
   assert.deepEqual(first, second, `seed ${seed} must be deterministic`);
   assert.equal(first.board.length, BOARD_COLUMNS * BOARD_ROWS);
@@ -61,6 +66,7 @@ const cornerlessMove = [
 ].map(apple => ({ ...apple, active: true }));
 assert.deepEqual(findAvailableMove(cornerlessMove), { top: 0, right: 3, bottom: 3, left: 0 });
 
+assert.equal(fixtures.digest("hex"), "22f4be5e3c1fb70a02862e41a6e308620cc09ed346557b481ec85a7444152edb");
 console.log("Fruit Box engine: 50 deterministic boards verified.");
 
 // Compare the fast end-of-round check against the full hint search on real

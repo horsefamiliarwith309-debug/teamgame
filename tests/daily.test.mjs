@@ -18,6 +18,7 @@ const comboSql = await readFile(new URL('../drizzle/0004_daily_combo.sql', impor
 const resetPasswordSql = await readFile(new URL('../drizzle/0005_reset_password.sql', import.meta.url), 'utf8');
 const profileSql = await readFile(new URL('../drizzle/0006_player_profiles.sql', import.meta.url), 'utf8');
 const extraSql = await readFile(new URL('../drizzle/0007_replays_special.sql', import.meta.url), 'utf8');
+const performanceSql = await readFile(new URL('../drizzle/0008_daily_performance.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -31,6 +32,7 @@ function database() {
   sqlite.exec(resetPasswordSql);
   sqlite.exec(profileSql);
   sqlite.exec(extraSql);
+  sqlite.exec(performanceSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -679,6 +681,12 @@ test('ranking queries are shared across viewers without sharing identity, picks 
       assert.equal((board.myRank || board.mine)?.rank, rank);
       assert.equal(board.leaderboard.find(row => row.isMe)?.rank, rank);
     }
+  }
+  const summary = await (await practiceApi(request('/api/practice?view=summary', bob), env)).json();
+  for (const period of ['today', 'history']) {
+    const { leaderboard, ...expected } = second.practice[period];
+    assert.equal(leaderboard.length, 2);
+    assert.deepEqual(summary[period], expected);
   }
   assert.equal(first.weekly.mine.picks['2026-12-23'], '120');
   assert.equal(second.weekly.mine.picks['2026-12-23'], '100');

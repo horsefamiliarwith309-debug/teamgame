@@ -84,61 +84,45 @@ function createSumTenGroup(size, random) {
     return boundaries.slice(1).map((boundary, index) => boundary - boundaries[index]);
 }
 function findPlacementCandidates(active, rows, columns) {
-    const prefix = Array.from({ length: rows + 1 }, () => new Uint16Array(columns + 1));
-    for (let row = 0; row < rows; row++) {
-        for (let column = 0; column < columns; column++) {
-            prefix[row + 1][column + 1] = prefix[row][column + 1] +
-                prefix[row + 1][column] - prefix[row][column] +
-                (active[row * columns + column] ? 1 : 0);
-        }
-    }
     const candidates = new Map();
-    const seen = new Set();
+    const counts = new Uint16Array(columns);
+    const firstRows = new Uint16Array(columns);
+    // Preserve the original top/bottom/left/right enumeration order for seeded
+    // boards. Of rectangles enclosing the same cells, only the first is needed:
+    // its bottom and right are tight, and its top and left extend as far as possible.
     for (let top = 0; top < rows; top++) {
+        counts.fill(0);
+        firstRows.fill(rows);
         for (let bottom = top; bottom < rows; bottom++) {
+            let occupied = false;
+            for (let col = 0; col < columns; col++) {
+                if (!active[bottom * columns + col]) continue;
+                if (!counts[col]) firstRows[col] = bottom;
+                counts[col]++;
+                occupied = true;
+            }
+            if (!occupied) continue;
             for (let left = 0; left < columns; left++) {
+                if (left && !counts[left - 1]) continue;
+                let count = 0, minColumn = left, minRow = rows;
+                let touchesBottom = false, blockedAbove = top === 0;
                 for (let right = left; right < columns; right++) {
-                    const count = prefix[bottom + 1][right + 1] - prefix[top][right + 1] -
-                        prefix[bottom + 1][left] + prefix[top][left];
-                    if (count < 2)
+                    if (!count && !counts[right]) {
+                        minColumn++;
                         continue;
-                    if (count > 10)
-                        break;
-                    const cellIds = [];
-                    let minRow = rows;
-                    let maxRow = -1;
-                    let minColumn = columns;
-                    let maxColumn = -1;
-                    for (let row = top; row <= bottom; row++) {
-                        for (let column = left; column <= right; column++) {
-                            const id = row * columns + column;
-                            if (!active[id])
-                                continue;
-                            cellIds.push(id);
-                            minRow = Math.min(minRow, row);
-                            maxRow = Math.max(maxRow, row);
-                            minColumn = Math.min(minColumn, column);
-                            maxColumn = Math.max(maxColumn, column);
-                        }
                     }
-                    const key = cellIds.join(",");
-                    if (seen.has(key))
-                        continue;
-                    seen.add(key);
-                    const area = (maxRow - minRow + 1) * (maxColumn - minColumn + 1);
-                    const candidate = {
-                        selection: {
-                            top: minRow,
-                            right: maxColumn + 1,
-                            bottom: maxRow + 1,
-                            left: minColumn
-                        },
-                        cellIds,
-                        holes: area - cellIds.length
-                    };
-                    const matching = candidates.get(count) ?? [];
-                    matching.push(candidate);
-                    candidates.set(count, matching);
+                    // An earlier top could discard leading empty columns, so
+                    // test the row above only over the tight horizontal span.
+                    if (!blockedAbove && active[(top - 1) * columns + right]) blockedAbove = true;
+                    if (!counts[right]) continue;
+                    count += counts[right];
+                    if (count > TARGET_SUM) break;
+                    minRow = Math.min(minRow, firstRows[right]);
+                    if (active[bottom * columns + right]) touchesBottom = true;
+                    if (count < 2 || !touchesBottom || !blockedAbove) continue;
+                    const holes = (bottom - minRow + 1) * (right - minColumn + 1) - count;
+                    if (!candidates.has(count)) candidates.set(count, []);
+                    candidates.get(count).push({ top: minRow, bottom: bottom + 1, left: minColumn, right: right + 1, holes });
                 }
             }
         }
@@ -168,11 +152,19 @@ function placeGroups(groups, rows, columns, random) {
             const swapIndex = Math.floor(random() * (index + 1));
             [groupValues[index], groupValues[swapIndex]] = [groupValues[swapIndex], groupValues[index]];
         }
-        candidate.cellIds.forEach((id, index) => {
-            values[id] = groupValues[index];
-            active[id] = false;
-        });
-        solution.push({ selection: candidate.selection, cellIds: candidate.cellIds });
+        // Materialize cell IDs only for the selected placement.
+        const { top, right, bottom, left } = candidate;
+        const cellIds = [];
+        for (let row = top; row < bottom; row++) {
+            for (let col = left; col < right; col++) {
+                const id = row * columns + col;
+                if (!active[id]) continue;
+                values[id] = groupValues[cellIds.length];
+                active[id] = false;
+                cellIds.push(id);
+            }
+        }
+        solution.push({ selection: { top, right, bottom, left }, cellIds });
         unplaced.splice(selectedGroup.index, 1);
     }
     return {
