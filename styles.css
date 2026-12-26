@@ -660,23 +660,23 @@ a { color: inherit; }
   content: ""; width: 8px; height: 8px; border-radius: 50%;
   background: #ef4936; box-shadow: 0 0 0 2px white;
 }
-.lobby-tools { display: flex; justify-content: center; gap: 8px; }
-.lobby-tools button {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 38px; white-space: nowrap;
+#learn {
   padding: 8px 16px; justify-self: center;
   color: #164c73; border-radius: 22px; font-size: 13px; font-weight: 800;
   background: #fffffff2; border: 1px solid #9ac7de; box-shadow: 0 2px 4px #173a5526;
 }
-#learn { display: block; }
-#install-game { gap: 4px; color: #104b77; background: #eaf8fffa; }
-@media (max-width: 390px) {
-  .lobby-tools button { padding-inline: 10px; }
+#install-game {
+  position: absolute;
+  top: max(6px, env(safe-area-inset-top));
+  right: max(6px, env(safe-area-inset-right));
+  display: inline-flex; align-items: center; gap: 2px;
+  min-height: 44px; padding: 0 6px;
+  border: 0; background: transparent; color: #295978;
+  font-size: 12px; font-weight: 500;
 }
-@media (max-width: 355px) {
-  .lobby-tools:has(#install-game:not([hidden])) #learn span { display: none; }
-}
-@media (max-width: 305px) {
-  .lobby-tools { flex-wrap: wrap; }
+#install-game:active { color: #0d3f65; }
+@media (max-width: 340px) {
+  #install-game { flex-direction: column; justify-content: center; font-size: 11px; }
 }
 .install-steps { padding-left: 24px; line-height: 1.65; }
 .install-steps li + li { margin-top: 8px; }

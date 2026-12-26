@@ -523,23 +523,23 @@ function setupInstall() {
     const icon = new Image();
     icon.src = document.querySelector('link[rel="apple-touch-icon"]').href;
     icon.alt = "";
-    intro.append(icon, rankText("strong", "", "点桌面上的「凑个十」，直接在独立窗口打开大厅。"));
+    intro.append(icon, rankText("strong", "", "把「凑个十」放到桌面，下次点图标就能进入大厅。"));
     const steps = rankText("ol", "install-steps", "");
     const instructions = apple ? [
-      "用 Safari 打开游戏，轻点「分享」。如果看不到分享按钮，先点「更多」。",
+      "打开当前浏览器的「分享」菜单。",
       "向下滑动，选择「添加到主屏幕」。",
       "如果看到「作为网页 App 打开」，请开启它，再点「添加」。"
     ] : [
-      "用 Chrome 打开游戏，点右上角的「⋮」菜单。",
-      "选择「添加到主屏幕」或「安装应用」。",
-      "选择「安装」并确认。只创建快捷方式可能仍会打开浏览器。"
+      "打开当前浏览器的菜单或「分享」。",
+      "找到「添加到桌面」「添加到主屏幕」或「安装应用」。",
+      "如有「安装」选项，请选它以独立窗口启动。快捷方式可能仍会打开浏览器。"
     ];
     for (const text of instructions) steps.append(rankText("li", "", text));
     const copy = action("复制游戏链接", async () => {
       const url = location.origin + "/";
       try {
         await navigator.clipboard.writeText(url);
-        copy.textContent = "已复制，去" + (apple ? " Safari " : " Chrome ") + "打开";
+        copy.textContent = "已复制，可粘贴到手机浏览器";
       } catch {
         const field = document.createElement("input");
         field.type = "url";
@@ -552,7 +552,7 @@ function setupInstall() {
         field.select();
       }
     });
-    extraBody.append(intro, steps, caption("在微信等应用内打开时，可复制链接到浏览器。游戏仍需联网。"), copy);
+    extraBody.append(intro, steps, caption("找不到添加选项时，可复制链接到其他手机浏览器。游戏仍需联网。"), copy);
   };
 }
 setupInstall();

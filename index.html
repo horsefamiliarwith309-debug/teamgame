@@ -36,16 +36,14 @@
             <img src="assets/lobby.jpg?v=3" alt="" fetchpriority="high">
           </picture>
         </div>
+        <button type="button" id="install-game" aria-label="添加到桌面" hidden>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 10h6m-3-3v6m-1 5h2"/>
+          </svg>添加到桌面
+        </button>
         <div class="lobby-actions">
           <div id="last-round" hidden><button type="button"></button><button type="button" aria-label="关闭上场提醒">×</button></div>
-          <div class="lobby-tools">
-            <button type="button" id="learn">框选<span>数字</span>凑<span>成</span> 10 · 三步教学 ›</button>
-            <button type="button" id="install-game" hidden>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                <rect x="5" y="2" width="14" height="20" rx="3"/><path d="M9 10h6m-3-3v6m-1 5h2"/>
-              </svg>添加到桌面
-            </button>
-          </div>
+          <button type="button" id="learn">框选数字凑成 10　·　三步教学 ›</button>
           <button class="mode-button mode-daily" id="daily-entry" type="button">
             <span aria-hidden="true">🏆</span><span><strong>每日挑战</strong><small>每天两场 · 每场一局</small></span><span aria-hidden="true">›</span>
           </button>
