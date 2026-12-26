@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { brotliCompressSync, brotliDecompressSync, gzipSync, gunzipSync } from 'node:zlib';
 import { serveAsset } from '../server/static.mjs';
@@ -46,4 +47,27 @@ test('audio ranges and HEAD still use original bytes', async () => {
   assert.equal(read('bytes=10-').status, 416);
   assert.equal(read('bytes=5-', 'HEAD').body, null);
   assert.equal(read('bytes=5-', 'HEAD').headers.get('content-length'), '5');
+});
+
+test('home screen launch uses the lobby and full-size PNG icons', () => {
+  const root = new URL('../', import.meta.url);
+  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const manifest = JSON.parse(readFileSync(new URL('manifest.webmanifest', root), 'utf8'));
+  assert.match(html, /rel="manifest" href="\/manifest.webmanifest"/);
+  assert.equal(manifest.display, 'standalone');
+  assert.equal(manifest.start_url, '/');
+  assert.equal(manifest.scope, '/');
+  assert.equal(manifest.name, '凑个十');
+  function checkIcon(path, size) {
+    const bytes = readFileSync(new URL(path.replace(/^\//, ''), root));
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(bytes.readUInt32BE(16), size);
+    assert.equal(bytes.readUInt32BE(20), size);
+  }
+  for (const [size, purpose] of [[192, 'any'], [512, 'any'], [512, 'maskable']]) {
+    const icon = manifest.icons.find(i => (i.purpose || 'any') === purpose && i.sizes === size + 'x' + size);
+    assert.equal(icon.type, 'image/png');
+    checkIcon(icon.src, size);
+  }
+  checkIcon(html.match(/rel="apple-touch-icon"[^>]+href="([^"?]+)/)[1], 180);
 });

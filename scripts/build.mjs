@@ -14,6 +14,11 @@ await cp(new URL('.openai/hosting.json', project), new URL('.openai/hosting.json
 
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  '/assets/icon-192.png': ['assets/icon-192.png', 'image/png', true],
+  '/assets/icon-512.png': ['assets/icon-512.png', 'image/png', true],
+  '/assets/icon-maskable.png': ['assets/icon-maskable.png', 'image/png', true],
+  '/assets/apple-touch-icon.png': ['assets/apple-touch-icon.png', 'image/png', true],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/engine.js': ['engine.js', 'application/javascript; charset=utf-8'],
   '/progress.js': ['progress.js', 'application/javascript; charset=utf-8'],

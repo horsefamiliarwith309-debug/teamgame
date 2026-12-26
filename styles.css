@@ -660,11 +660,28 @@ a { color: inherit; }
   content: ""; width: 8px; height: 8px; border-radius: 50%;
   background: #ef4936; box-shadow: 0 0 0 2px white;
 }
-#learn {
+.lobby-tools { display: flex; justify-content: center; gap: 8px; }
+.lobby-tools button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 38px; white-space: nowrap;
   padding: 8px 16px; justify-self: center;
   color: #164c73; border-radius: 22px; font-size: 13px; font-weight: 800;
   background: #fffffff2; border: 1px solid #9ac7de; box-shadow: 0 2px 4px #173a5526;
 }
+#learn { display: block; }
+#install-game { gap: 4px; color: #104b77; background: #eaf8fffa; }
+@media (max-width: 390px) {
+  .lobby-tools button { padding-inline: 10px; }
+}
+@media (max-width: 355px) {
+  .lobby-tools:has(#install-game:not([hidden])) #learn span { display: none; }
+}
+@media (max-width: 305px) {
+  .lobby-tools { flex-wrap: wrap; }
+}
+.install-steps { padding-left: 24px; line-height: 1.65; }
+.install-steps li + li { margin-top: 8px; }
+.install-intro { display: flex; align-items: center; gap: 12px; line-height: 1.5; }
+.install-intro img { width: 54px; height: 54px; border-radius: 13px; }
 .lobby .mode-button { grid-template-columns: 30px minmax(0,1fr) 12px; gap: 8px; padding: 9px 12px; }
 #lobby-practice-account { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lobby #practice-entry { grid-template-columns: 28px minmax(0,1fr) 10px; }

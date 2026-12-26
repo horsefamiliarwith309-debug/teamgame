@@ -476,3 +476,83 @@ learn.onclick = () => {
   }
   step(0);
 };
+
+// Installation is always initiated by the player, never by opening the lobby.
+function setupInstall() {
+  const button = document.querySelector("#install-game");
+  const standalone = matchMedia("(display-mode: standalone)");
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const mobile = apple || /Android|Mobile/i.test(navigator.userAgent) || matchMedia("(pointer: coarse)").matches;
+  if (!mobile) return;
+
+  let pending = null;
+  let installed = false;
+  function update() {
+    button.hidden = installed || standalone.matches || navigator.standalone === true;
+  }
+  update();
+  standalone.addEventListener("change", update);
+  window.addEventListener("pageshow", update);
+  window.addEventListener("beforeinstallprompt", event => {
+    if (button.hidden) return;
+    event.preventDefault();
+    pending = event;
+  });
+  function onInstalled() {
+    pending = null;
+    installed = true;
+    update();
+  }
+  window.addEventListener("appinstalled", onInstalled);
+  button.onclick = async () => {
+    if (pending) {
+      const request = pending;
+      pending = null;
+      button.disabled = true;
+      try {
+        await request.prompt();
+        if ((await request.userChoice).outcome === "accepted") onInstalled();
+        return;
+      } catch {
+        // An expired prompt can still be replaced by the browser's menu.
+      } finally { button.disabled = false; }
+    }
+    panel("添加到手机桌面");
+    const intro = rankText("div", "install-intro", "");
+    const icon = new Image();
+    icon.src = document.querySelector('link[rel="apple-touch-icon"]').href;
+    icon.alt = "";
+    intro.append(icon, rankText("strong", "", "点桌面上的「凑个十」，直接在独立窗口打开大厅。"));
+    const steps = rankText("ol", "install-steps", "");
+    const instructions = apple ? [
+      "用 Safari 打开游戏，轻点「分享」。如果看不到分享按钮，先点「更多」。",
+      "向下滑动，选择「添加到主屏幕」。",
+      "如果看到「作为网页 App 打开」，请开启它，再点「添加」。"
+    ] : [
+      "用 Chrome 打开游戏，点右上角的「⋮」菜单。",
+      "选择「添加到主屏幕」或「安装应用」。",
+      "选择「安装」并确认。只创建快捷方式可能仍会打开浏览器。"
+    ];
+    for (const text of instructions) steps.append(rankText("li", "", text));
+    const copy = action("复制游戏链接", async () => {
+      const url = location.origin + "/";
+      try {
+        await navigator.clipboard.writeText(url);
+        copy.textContent = "已复制，去" + (apple ? " Safari " : " Chrome ") + "打开";
+      } catch {
+        const field = document.createElement("input");
+        field.type = "url";
+        field.readOnly = true;
+        field.value = url;
+        field.setAttribute("aria-label", "游戏链接，长按复制");
+        field.className = "daily-action";
+        copy.replaceWith(field);
+        field.focus();
+        field.select();
+      }
+    });
+    extraBody.append(intro, steps, caption("在微信等应用内打开时，可复制链接到浏览器。游戏仍需联网。"), copy);
+  };
+}
+setupInstall();
