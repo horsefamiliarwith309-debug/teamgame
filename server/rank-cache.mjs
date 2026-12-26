@@ -9,6 +9,10 @@ export function createRankCache(sqlite) {
     WHERE day >= date(? / 1000, 'unixepoch', '+8 hours', '-1 day')
       AND finished_at IS NULL AND expires_at > ? AND expires_at <= ?
   `);
+  const roundDeadline = sqlite.prepare(`
+    SELECT MIN(expires_at) AS expiry FROM daily_attempts
+    WHERE day = ? AND finished_at IS NULL AND expires_at > ? AND expires_at <= ?
+  `);
   return {
     get(key, now, ttl, load) {
       const previous = entries.get(key);
@@ -17,12 +21,20 @@ export function createRankCache(sqlite) {
       if (entries.size >= 24) entries.delete(entries.keys().next().value);
       // Expiry finishes a challenge without a write. Never cache across it.
       const until = now + ttl;
-      const expires = key.startsWith('practice:') ? until : deadline.get(now, now, until).expiry ?? until;
+      let expires = until;
+      if (key.startsWith('daily:round:')) {
+        expires = roundDeadline.get(key.slice('daily:round:'.length), now, until).expiry ?? until;
+      } else if (/^daily:(week|active|report|honors):/.test(key)) {
+        expires = deadline.get(now, now, until).expiry ?? until;
+      }
       const value = load();
       const entry = { created: now, expires, value };
       entries.set(key, entry);
       value.catch(() => { if (entries.get(key) === entry) entries.delete(key); });
       return value;
+    },
+    invalidateKeys(...keys) {
+      for (const key of keys) entries.delete(key);
     },
     invalidate(group) {
       for (const key of entries.keys()) {
@@ -36,12 +48,12 @@ export function cached(db, key, now, ttl, load) {
   return db.rankCache ? db.rankCache.get(key, now, ttl, load) : load();
 }
 
-// Shared rows stay on the server. Project only the public top 50 and the
+// Shared rows stay on the server. Project only the requested page and the
 // caller's own row, which may be outside that list.
-export function personalize(rows, account, limit = 50) {
+export function personalize(rows, account, limit = 50, offset = 0) {
   function visible({ user_id, ...row }) {
     return { ...row, isMe: Number(user_id === account?.id) };
   }
   const mine = account && rows.find(row => row.user_id === account.id);
-  return { leaderboard: rows.slice(0, limit).map(visible), myRank: mine ? visible(mine) : null };
+  return { leaderboard: rows.slice(offset, offset + limit).map(visible), myRank: mine ? visible(mine) : null };
 }

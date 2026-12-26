@@ -12,6 +12,7 @@
     <script defer src="engine.js?v=15"></script>
     <script defer src="extras.js?v=2"></script>
     <script defer src="progress.js?v=1"></script>
+    <script defer src="session.js?v=1"></script>
     <script defer src="app.js?v=29"></script>
     <script defer src="records.js?v=4"></script>
     <script defer src="qr.js?v=1"></script>
@@ -22,7 +23,11 @@
       <section class="lobby" id="lobby" aria-labelledby="lobby-title">
         <div class="lobby-cover">
           <h1 id="lobby-title">凑个十</h1>
-          <img src="assets/lobby.jpg?v=3" alt="" fetchpriority="high">
+          <picture>
+            <source type="image/avif" media="(max-width: 512px) and (max-resolution: 1.5dppx)" srcset="assets/lobby-small.avif?v=1">
+            <source type="image/avif" srcset="assets/lobby.avif?v=1">
+            <img src="assets/lobby.jpg?v=3" alt="" fetchpriority="high">
+          </picture>
         </div>
         <div class="lobby-actions">
           <div id="last-round" hidden><button type="button"></button><button type="button" aria-label="关闭上场提醒">×</button></div>
@@ -59,7 +64,6 @@
             <div class="game-controls" aria-label="游戏控制">
               <button id="home" type="button">返回主页</button>
               <button id="hint" type="button" disabled><span aria-hidden="true">✦</span> 提示</button>
-              <button id="pause" type="button" disabled><span aria-hidden="true">Ⅱ</span> 暂停</button>
               <button id="reset" type="button"><span aria-hidden="true">↻</span> 重开</button>
               <button id="pale" type="button" aria-pressed="false"><span aria-hidden="true">◐</span> 淡色</button>
               <button id="sound" type="button" aria-pressed="true">音效 · 开</button>
@@ -71,6 +75,7 @@
           <div class="score-strip"><span id="score-label">当前得分</span><strong id="score">0<small>/160</small></strong></div>
           <div class="best-score"><span id="best-label">今日最高</span><strong id="best">0</strong></div>
         </header>
+        <div id="pace" hidden><span></span><b><i></i><em></em></b></div>
         <div class="timer-row">
           <span id="sprint" aria-hidden="true" hidden></span>
           <span id="daily-sync" role="status" hidden></span>
@@ -84,7 +89,6 @@
           <div class="game-overlay" id="overlay" hidden role="dialog" aria-labelledby="overlay-title">
             <div class="overlay-card">
               <h2 id="overlay-title" tabindex="-1"></h2>
-              <p id="overlay-copy"></p>
               <div id="practice-details" hidden>
                 <div id="practice-summary" hidden></div>
                 <p id="practice-save-status" role="status" hidden></p>
@@ -120,6 +124,7 @@
           <div class="daily-round-picker" id="daily-round-picker" hidden>
             <label for="daily-round-select">查看轮次</label>
             <select id="daily-round-select"></select>
+            <button type="button" id="archive-more" hidden>更早</button>
           </div>
           <section class="daily-summary" id="daily-summary" aria-labelledby="daily-result-title" hidden>
             <h3 id="daily-result-title" tabindex="-1">本局结算</h3>
@@ -184,6 +189,7 @@
             <button class="text-button" id="champion-review" type="button" hidden>▶ 查看冠军录像</button>
             <ol class="podium" id="podium" aria-label="前三名" hidden></ol>
             <ol class="rank-list" id="daily-ranks" aria-label="排行榜" hidden></ol>
+            <button type="button" class="text-button" id="ranks-more" hidden>加载更多名次</button>
             <p id="rank-empty" role="status">暂时没有成绩</p>
           </section>
         </div>

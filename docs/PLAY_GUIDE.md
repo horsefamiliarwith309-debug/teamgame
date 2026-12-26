@@ -61,7 +61,7 @@ flowchart LR
 | Control | Behavior |
 | --- | --- |
 | **Hint** | Highlights the next certified solution step for 1.4 seconds. If the original step was disrupted, the engine searches the current board for another valid move. |
-| **Pause / Resume** | Stops and resumes the absolute deadline. Pausing does not consume time. |
+| **Timer** | Timed rounds keep counting down when you switch tabs or apps. |
 | **New board** | Restarts the current daily board with score and timer reset. |
 | **Pale** | Reduces board saturation for a softer visual mode. |
 | **Sound** | Toggles the short clear, miss, and completion tones. |

@@ -85,7 +85,7 @@ let bonusMs = 0;
 let bonusTimeout;
 function stageFor(points) { return Math.min(bonuses.length - 1, Math.floor(points / 100)); }
 function playedMs() {
-  // Only credit actual extensions. Both remaining time and this total freeze on pause.
+  // Only credit actual extensions, including time spent in the background.
   return Math.max(0, extraModes[mode].ms + bonusMs - remainingMs);
 }
 function extendEndless(count) {
@@ -114,7 +114,7 @@ function rushRows() {
 }
 function rushHistory() {
   panel("极速模式 · 最近 20 局");
-  extraBody.append(caption("本机最佳 " + localModeBest("rush") + " 分 · 暂停时间不计入均速"));
+  extraBody.append(caption("本机最佳 " + localModeBest("rush") + " 分 · 每局限时 30 秒"));
   for (const row of rushRows()) {
     const date = new Date(row.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
     extraBody.append(rankText("p", "rush-row", date + "　" + row.score + " 分　" + row.rate.toFixed(2) + " 分/秒"));
@@ -143,23 +143,56 @@ function selectTarget(data) {
 }
 function renderTargets(data) {
   const box = document.querySelector("#daily-target");
-  box.hidden = dailyStart.hidden || (!data.opponents?.length && data.previousBest == null);
+  box.hidden = dailyStart.hidden;
   box.replaceChildren();
   if (box.hidden) return;
   if (data.previousBest != null) box.append(rankText("strong", "", "我的历史最佳 " + data.previousBest + " 分"));
-  if (!data.opponents?.length) return;
+  const search = document.createElement("input");
+  search.type = "search";
+  search.maxLength = 16;
+  search.placeholder = "输入昵称查找对手";
+  search.setAttribute("aria-label", "搜索对手");
   const select = document.createElement("select");
   select.setAttribute("aria-label", "指定对手");
-  select.add(new Option("指定对手 · 暂不选择", ""));
-  for (const row of data.opponents) {
-    select.add(new Option(row.name + (row.current ? " · 本场 " : " · 历史最佳 ") + row.score + " 分", row.name));
+  const original = data.opponents.slice();
+  const note = caption("");
+  note.hidden = true;
+  function populate(rows) {
+    const chosen = data.target?.name;
+    if (chosen && !rows.some(r => r.name === chosen)) rows = [data.target, ...rows];
+    data.opponents = rows;
+    select.replaceChildren(new Option("指定对手 · 暂不选择", ""));
+    for (const row of rows) {
+      select.add(new Option(row.name + (row.current ? " · 本场 " : " · 历史最佳 ") + row.score + " 分", row.name));
+    }
+    select.value = chosen || "";
   }
-  select.value = data.target?.name || "";
+  populate(original);
+  let timer, version = 0;
+  search.oninput = () => {
+    const id = ++version;
+    clearTimeout(timer);
+    const term = search.value.trim();
+    note.hidden = !term;
+    if (!term) return populate(original);
+    note.textContent = "搜索中…";
+    timer = setTimeout(async () => {
+      if (data !== dailyData || status !== "daily-menu") return;
+      try {
+        const result = await apiRequest("/api/daily/opponents?q=" + encodeURIComponent(term));
+        if (id !== version || data !== dailyData) return;
+        populate(result.opponents);
+        note.textContent = result.opponents.length ? "在下方选择对手" : "没有匹配的公开战绩";
+      } catch {
+        if (id === version) note.textContent = "搜索失败，请重试";
+      }
+    }, 300);
+  };
   select.onchange = () => {
     writeLocal("opponent:" + data.account.username, select.value || null);
     selectTarget(data);
   };
-  box.append(select);
+  box.append(search, note, select);
 }
 function appendComparison(data) {
   if (data.excluded) return;
@@ -221,9 +254,10 @@ async function submitWeekly(pending) {
     if (readLocal(key) && readLocal(key) !== token) return;
     remove();
     if (!current() || data.myRank?.score < weeklyGame.myRank?.score) return;
+    const before = weeklyGame.myRank?.rank;
     weeklyGame.myRank = data.myRank;
     bestElement.textContent = data.myRank?.score ?? "—";
-    showPracticeSync("saved", data.myRank ? "本周最佳 " + data.myRank.score + " 分 · 第 " + data.myRank.rank + " 名" : "已核对，未参与排名");
+    showPracticeSync("saved", data.myRank ? "本周最佳 " + data.myRank.score + " 分 · 第 " + data.myRank.rank + " 名" + (before ? " · " + rankChange(before, data.myRank.rank, "开局前") : " · 首次上榜") : "已核对，未参与排名");
   } catch (error) {
     if (readLocal(key) && readLocal(key) !== token) return;
     const permanent = [400, 409, 413].includes(error.status);

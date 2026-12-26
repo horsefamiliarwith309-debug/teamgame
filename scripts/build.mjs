@@ -21,6 +21,9 @@ const files = {
   '/records.js': ['records.js', 'application/javascript; charset=utf-8'],
   '/qr.js': ['node_modules/qrcode-generator/qrcode.js', 'application/javascript; charset=utf-8'],
   '/share.js': ['share.js', 'application/javascript; charset=utf-8'],
+  '/session.js': ['session.js', 'application/javascript; charset=utf-8'],
+  '/assets/lobby.avif': ['assets/lobby.avif', 'image/avif', true],
+  '/assets/lobby-small.avif': ['assets/lobby-small.avif', 'image/avif', true],
   '/app.js': ['app.js', 'application/javascript; charset=utf-8'],
   '/assets/lobby.jpg': ['assets/lobby.jpg', 'image/jpeg', true],
   '/assets/ready.m4a': ['assets/ready.m4a', 'audio/mp4', true],
@@ -41,7 +44,7 @@ for (const [path, [file, type, binary]] of Object.entries(files)) {
 }
 // Only content-addressed URLs get immutable caching. HTML is always revalidated.
 const html = (await readFile(new URL('index.html', project), 'utf8'))
-  .replace(/(src|href)="([^"]+)\?v=\d+"/g, (_, attr, file) =>
+  .replace(/(src|srcset|href)="([^"]+)\?v=\d+"/g, (_, attr, file) =>
     attr + '="' + file + '?v=' + assets['/' + file].hash.slice(0, 16) + '"');
 assets['/'] = asset(Buffer.from(html), files['/'][1]);
 

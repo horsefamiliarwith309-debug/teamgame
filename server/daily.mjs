@@ -1,7 +1,7 @@
 import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
 import { special, playback, profile } from './features.mjs';
-import { weekly, personal } from './records.mjs';
+import { weekly, personal, monday } from './records.mjs';
 import { getAccount } from './account.mjs';
 
 const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, inspectSelection, clearSelection, hasAvailableMove, createSolvableBoard } = globalThis.FruitBoxEngine;
@@ -78,8 +78,8 @@ async function getDayBoard(db, day) {
   return (await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(day).first()).board;
 }
 
-function roundRanks(db, roundId, now) {
-  return cached(db, 'daily:round:' + roundId, now, 15000, async () => db.prepare(`
+function roundRanks(db, roundId, now, historical = false) {
+  return cached(db, 'daily:round:' + roundId, now, historical ? 300000 : 15000, async () => db.prepare(`
       WITH results AS (
         SELECT user_id, nickname, avatar, score, started_at,
           COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
@@ -110,40 +110,102 @@ async function lastResult(db, account, roundId, now) {
   if (!last || await db.prepare(`
     SELECT 1 FROM daily_attempts WHERE day=? AND finished_at IS NULL AND expires_at>? LIMIT 1
   `).bind(last.day, now).first()) return null;
-  const { results } = await roundRanks(db, last.day, now);
+  const { results } = await roundRanks(db, last.day, now, true);
   const mine = results.find(r => r.user_id === account.id);
   return mine ? { roundId: last.day, username: account.username, score: mine.score, rank: mine.rank } : null;
 }
 
-async function dailyOpponents(db, account, roundId, ranks, now) {
+// Only expose finished scores. Prioritize the selected player, nearby scores
+// and recent opponents. A search is bounded and never returns an account ID.
+async function dailyOpponents(db, account, roundId, ranks, now, best, query = '', pinned = '') {
   if (!account) return [];
-  const { results } = await cached(db, 'daily:opponents:' + roundId, now, 60000, async () => db.prepare(`
-    SELECT a.id AS user_id,a.username AS name,MAX(d.score) AS best
-    FROM accounts a JOIN daily_attempts d ON a.id=d.user_id
-    WHERE a.unranked=0 AND d.excluded=0 AND d.day<? AND (d.finished_at IS NOT NULL OR d.expires_at<=?)
-    GROUP BY a.id ORDER BY best DESC, a.username
-  `).bind(roundId, now).all());
-  const opponents = new Map();
-  for (const r of ranks) opponents.set(r.user_id, { name: r.nickname, score: r.score, current: true });
-  for (const r of results) {
-    if (!opponents.has(r.user_id)) opponents.set(r.user_id, { name: r.name, score: r.best, current: false });
-  }
-  opponents.delete(account.id);
-  return [...opponents.values()];
+  const needle = query.trim().toLowerCase().slice(0, 32);
+  const target = best ?? 0;
+  const selected = new Map();
+  const current = new Map(ranks.map(row => [row.user_id, row]));
+  const add = row => {
+    const live = current.get(row.user_id);
+    const name = live?.nickname ?? row.name;
+    if (row.user_id !== account.id && name.toLowerCase().includes(needle)) {
+      selected.set(row.user_id, { name, score: live?.score ?? row.best, current: Boolean(live) });
+    }
+  };
+  const byDistance = (a, b) => Math.abs(a.score - target) - Math.abs(b.score - target);
+  const nearby = ranks.filter(r => r.user_id !== account.id && r.nickname.toLowerCase().includes(needle)).sort(byDistance);
+  const { results } = await db.prepare(`
+    WITH recent AS (
+      SELECT day FROM daily_attempts WHERE user_id=? AND excluded=0 AND day<?
+      ORDER BY day DESC LIMIT 4
+    ), candidates AS (
+      SELECT user_id FROM daily_attempts WHERE ?='' AND day IN (SELECT day FROM recent)
+        AND user_id<>? AND excluded=0 AND (finished_at IS NOT NULL OR expires_at<=?)
+      GROUP BY user_id ORDER BY MAX(day) DESC, ABS(MAX(score)-?) LIMIT 16
+    ), choices AS (
+      SELECT id AS user_id FROM accounts WHERE ?<>'' AND instr(lower(username),?)>0
+      UNION SELECT user_id FROM candidates
+      UNION SELECT id FROM accounts WHERE normalized_name=?
+    )
+    SELECT a.id AS user_id, a.username AS name, MAX(d.score) AS best
+      FROM choices c CROSS JOIN accounts a ON a.id=c.user_id
+      CROSS JOIN daily_attempts d ON d.user_id=c.user_id
+      WHERE a.id<>? AND a.unranked=0 AND d.excluded=0 AND d.day<?
+        AND (d.finished_at IS NOT NULL OR d.expires_at<=?)
+      GROUP BY a.id ORDER BY a.normalized_name=? DESC, ABS(MAX(d.score)-?) LIMIT 12
+  `).bind(account.id, roundId, needle, account.id, now, target, needle, needle, needle || pinned.toLowerCase(),
+    account.id, roundId, now, needle || pinned.toLowerCase(), target).all();
+  const preferred = [...nearby, ...results].find(r => (r.nickname ?? r.name).toLowerCase() === (needle || pinned.toLowerCase()));
+  if (preferred) add(preferred);
+  nearby.slice(0, 6).forEach(add);
+  results.forEach(add);
+  nearby.slice(6, 12).forEach(add);
+  return [...selected.values()].slice(0, 12);
 }
 
-async function getDaily(db, window, account, now, requested, lobby = false) {
-  const historical = lobby ? { results: [] } : await cached(db, 'daily:archive:' + window.roundId, now, 60000, async () => db.prepare(`
+async function roundPage(db, current, before) {
+  const cursor = before && before < current ? before : current;
+  const { results } = await db.prepare(`
     SELECT board.day AS roundId, archive.round_id IS NOT NULL AS reset
-    FROM daily_boards AS board
-    LEFT JOIN daily_reset_archive AS archive ON archive.round_id = board.day
-    WHERE board.day < ? AND EXISTS (SELECT 1 FROM daily_attempts AS attempt WHERE attempt.day = board.day)
-    ORDER BY board.day DESC
-  `).bind(window.roundId).all());
-  const roundId = historical.results.some(round => round.roundId === requested) ? requested : window.roundId;
+    FROM daily_boards board LEFT JOIN daily_reset_archive archive ON archive.round_id=board.day
+    WHERE board.day<? AND EXISTS (SELECT 1 FROM daily_attempts WHERE day=board.day)
+    ORDER BY board.day DESC LIMIT 13
+  `).bind(cursor).all();
+  return { pastRounds: results.slice(0, 12), before: results.length > 12 ? results[11].roundId : null };
+}
+
+async function bestPace(db, user, roundId, best, now) {
+  if (!best) return [];
+  const row = await db.prepare(`
+    SELECT b.board,d.replay FROM daily_attempts d JOIN daily_boards b ON b.day=d.day
+    WHERE d.user_id=? AND d.excluded=0 AND d.day<? AND d.score=? AND d.replay<>'[]'
+      AND (d.finished_at IS NOT NULL OR d.expires_at<=?)
+    ORDER BY COALESCE(last_score_at, expires_at)-started_at LIMIT 1
+  `).bind(user, roundId, best, now).first();
+  if (!row) return [];
+  let cells = decodeBoard(row.board), points = 0;
+  const pace = [];
+  for (const [top, right, bottom, left, at] of JSON.parse(row.replay)) {
+    const step = clearSelection(cells, { top, right, bottom, left });
+    if (!step.cleared) return [];
+    cells = step.board;
+    points += step.cleared;
+    pace.push([at, points]);
+  }
+  return points === best ? pace : [];
+}
+
+async function getDaily(db, window, account, now, requested, lobby = false, params = new URLSearchParams()) {
+  const archive = lobby ? { pastRounds: [] } : await roundPage(db, window.roundId);
+  if (requested && requested < window.roundId && !archive.pastRounds.some(r => r.roundId === requested)) {
+    const older = await db.prepare(`
+      SELECT day AS roundId, EXISTS(SELECT 1 FROM daily_reset_archive WHERE round_id=day) AS reset
+      FROM daily_attempts WHERE day=? LIMIT 1
+    `).bind(requested).first();
+    if (older) archive.pastRounds.push(older);
+  }
+  const roundId = archive.pastRounds.some(r => r.roundId === requested) ? requested : window.roundId;
   const [attempt, ranks] = await Promise.all([
     account ? getAttempt(db, roundId, account.id) : null,
-    roundRanks(db, roundId, now)
+    roundRanks(db, roundId, now, roundId !== window.roundId)
   ]);
   const view = attemptView(attempt, now);
   const { myRank, leaderboard } = personalize(ranks.results, account, lobby ? 0 : 50);
@@ -172,7 +234,10 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
   `).bind(roundId, ranks.results[0].user_id, roundId, now).first() : null;
   return json({
     canWatch: Boolean(champion),
-    opponents: roundId === window.roundId ? await dailyOpponents(db, account, roundId, ranks.results, now) : [],
+    opponents: roundId === window.roundId ? await dailyOpponents(db, account, roundId, ranks.results, now,
+      previous?.best, '', params.get('target') || '') : [],
+    pace: !original && previous?.best ? await bestPace(db, account.id, roundId, previous.best, now) : [],
+    priorRank: original && myRank ? (await lastResult(db, account, roundId, now))?.rank ?? null : null,
     previousBest: previous?.best ?? null,
     personalBest: Boolean(original && previous && attempt.score > (previous.best ?? 0)),
     firstCentury: Boolean(original && previous && attempt.score >= 100 && previous.best < 100),
@@ -183,7 +248,7 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
     canReview: Boolean(original && attempt.revision && JSON.parse(attempt.replay).length === attempt.revision),
     replayBoard: original?.board.length === BOARD_SIZE && /^[1-9]+$/.test(original.board) ? original.board : null,
     currentRoundId: window.roundId,
-    pastRounds: historical.results,
+    ...archive,
     nextAt: window.nextAt,
     serverNow: now,
     account: account ? { username: account.username, avatar: account.avatar, title: account.title, isAdmin: Boolean(account.isAdmin) } : null,
@@ -310,7 +375,12 @@ async function recordMove(db, userId, body, now) {
     RETURNING *
   `).bind(board, score, selections.length, now, finished ? now : null, combo, peak, JSON.stringify(replay), roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
-  if (finished) db.rankCache?.invalidate('daily');
+  if (finished) {
+    const week = monday(roundId.slice(0, 10));
+    const current = dailyWindow(now).roundId;
+    db.rankCache?.invalidateKeys('daily:round:' + roundId, 'daily:week:' + week, 'daily:report:' + week,
+      'daily:active:' + week, ...(roundId < current ? ['daily:honors:' + current] : []));
+  }
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
 }
 
@@ -324,15 +394,33 @@ export async function dailyApi(request, env) {
   }
   const account = await getAccount(request, env.DB);
   if (request.method === 'GET') {
+    if (url.pathname === '/api/daily/archive') return json(await roundPage(env.DB, window.roundId, url.searchParams.get('before')));
+    if (url.pathname === '/api/daily/opponents') {
+      if (!account) return json({ error: '请先登录。' }, 401);
+      const rows = await roundRanks(env.DB, window.roundId, now);
+      return json({ opponents: await dailyOpponents(env.DB, account, window.roundId, rows.results, now, 0,
+        url.searchParams.get('q') || '', url.searchParams.get('target') || '') });
+    }
+    if (url.pathname === '/api/daily/ranks') {
+      const round = url.searchParams.get('round');
+      const offset = Number(url.searchParams.get('offset'));
+      if (!round || round > window.roundId || !/^\d{4}-\d\d-\d\d(T00|T12)?$/.test(round)
+          || !Number.isSafeInteger(offset) || offset < 0) return json({ error: '无效页码。' }, 400);
+      const { results } = await roundRanks(env.DB, round, now, round !== window.roundId);
+      return json(personalize(results, account, 50, offset));
+    }
     if (url.pathname === '/api/daily/playback') return playback(env.DB, account, window, now, url.searchParams);
     if (url.pathname === '/api/daily/profile') return profile(env.DB, account, window, now, url.searchParams.get('name'));
-    if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now, null, url.searchParams.get('week'));
+    if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now, null, url.searchParams);
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {
     return getDaily(env.DB, window, account, now, null, true);
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/weekly') {
-    const standings = await weekly(env.DB, account, window.day, now, url.searchParams.get('week'));
+    const offset = Number(url.searchParams.get('offset'));
+    if (!Number.isSafeInteger(offset) || offset < 0) return json({ error: '无效页码。' }, 400);
+    const standings = await weekly(env.DB, account, window.day, now, url.searchParams.get('week'), false, offset);
+    if (offset) return json({ week: standings.week, leaderboard: standings.leaderboard, total: standings.total });
     if (standings.mine?.goal) {
       const attempt = await getAttempt(env.DB, window.roundId, account.id);
       if (attemptView(attempt, now)?.status === 'finished') standings.mine.goal = null;
@@ -343,7 +431,7 @@ export async function dailyApi(request, env) {
     return json(await personal(env.DB, account, window, now));
   }
   if (request.method === 'GET' && url.pathname === '/api/daily') {
-    return getDaily(env.DB, window, account, now, url.searchParams.get('round'));
+    return getDaily(env.DB, window, account, now, url.searchParams.get('round'), false, url.searchParams);
   }
   if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move', '/api/daily/title', '/api/daily/activity', '/api/daily/special'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);

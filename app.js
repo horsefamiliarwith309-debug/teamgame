@@ -26,7 +26,6 @@ let highlightedCells = new Set();
 let selectionFrame = 0;
 const overlay = document.querySelector("#overlay");
 const overlayTitle = document.querySelector("#overlay-title");
-const overlayCopy = document.querySelector("#overlay-copy");
 const overlayAction = document.querySelector("#overlay-action");
 const practiceSummary = document.querySelector("#practice-summary");
 const practiceResultRecords = document.querySelector("#practice-result-records");
@@ -61,7 +60,6 @@ const bestLabel = document.querySelector("#best-label");
 const feedback = document.querySelector("#feedback");
 const gameShell = document.querySelector(".game-shell");
 const hintButton = document.querySelector("#hint");
-const pauseButton = document.querySelector("#pause");
 const resetButton = document.querySelector("#reset");
 const paleButton = document.querySelector("#pale");
 const vibrationButton = document.querySelector("#vibration");
@@ -161,7 +159,8 @@ function writeLocal(key, value) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
-  } catch { /* Private browsing may not allow storage. */ }
+    return true;
+  } catch { return false; }
 }
 
 const savedBest = Number(readLocal(bestScoreKey) || 0);
@@ -265,7 +264,7 @@ function drawLobby(clockOnly = false) {
 
 async function refreshLobby(force = false) {
   if (status !== "intro" || document.hidden) return;
-  if (!force && Date.now() < lobbyNextFetch) {
+  if (!force && (lobbyNextFetch === Infinity || Date.now() < Math.min(lobbyNextFetch, lobbyFetchedAt + lobbyInterval()))) {
     if (lobbyData && lobbyData.status !== "available") drawLobby(true);
     return;
   }
@@ -274,15 +273,17 @@ async function refreshLobby(force = false) {
   try {
     const data = await apiRequest("/api/daily/lobby");
     if (id !== lobbyRequest || status !== "intro") return;
-    const offset = data.serverNow - Date.now();
+    const offset = dailyClockOffset;
     if (lobbyData && lobbyData.roundId !== data.roundId) loadPracticeRecords();
     lobbyData = { ...data, offset };
     const refreshAt = data.status === "playing" ? Math.min(data.expiresAt, data.nextAt) : data.nextAt;
-    lobbyNextFetch = Math.min(Date.now() + 30000, refreshAt - offset);
+    lobbyFetchedAt = Date.now();
+    lobbyNextFetch = refreshAt - offset;
   } catch {
     if (id !== lobbyRequest || status !== "intro") return;
     lobbyData = null;
-    lobbyNextFetch = Date.now() + 15000;
+    lobbyFetchedAt = Date.now();
+    lobbyNextFetch = lobbyFetchedAt + 15000;
   }
   showLastRound(lobbyData?.lastResult);
   drawLobby();
@@ -311,7 +312,7 @@ function prepareSound() {
 }
 
 function syncMusic() {
-  if (musicOn && musicActivated && !document.hidden && status !== "paused") {
+  if (musicOn && musicActivated && !document.hidden) {
     backgroundMusic.play().catch(() => {});
   } else {
     backgroundMusic.pause();
@@ -455,6 +456,7 @@ async function whistle(clip) {
 
 function prepareRound(delayMs) {
   if (!delayMs) {
+    remainingMs = Math.max(0, deadline - Date.now());
     setStatus("playing");
     return;
   }
@@ -476,8 +478,7 @@ function prepareRound(delayMs) {
       cueTimeout = setTimeout(start, left);
       return;
     }
-    if (mode !== "daily") deadline = Date.now() + remainingMs;
-    else remainingMs = Math.max(0, deadline - Date.now());
+    remainingMs = Math.max(0, deadline - Date.now());
     setStatus("playing");
   }
   cueTimeout = setTimeout(start, Math.max(0, delayMs - 400));
@@ -488,12 +489,6 @@ function isResult(state) {
 }
 
 function setStatus(nextStatus) {
-  if (mode === "practice" && status === "playing" && !isResult(nextStatus)) {
-    if (practiceRun?.checkpoint) {
-      writeLocal(pendingPrefix + practiceRun.id, null);
-      practiceRun.checkpoint = false;
-    }
-  }
   clearTimeout(cueTimeout);
   roundCue.hidden = true;
   if (status === "ready" && nextStatus !== "playing") stopWhistle();
@@ -511,10 +506,10 @@ function setStatus(nextStatus) {
   undoButton.disabled = !practiceClears;
   // Expose the result controls before any work on the game grid.
   const finished = isResult(status);
+  overlayAction.hidden = false;
   const details = document.querySelector("#practice-details");
   details.hidden = document.querySelector("#practice-share").hidden = !finished;
   practiceSummary.hidden = practiceResultRecords.hidden = !finished;
-  overlayCopy.hidden = status !== "paused";
   const replay = mode === "replay";
   document.querySelector("#replay-back").hidden = !finished || !replay;
   document.querySelector("#practice-repeat").hidden = !finished || mode !== "practice";
@@ -538,16 +533,9 @@ function setStatus(nextStatus) {
     renderSelection();
   }
   hintButton.disabled = !playing || mode !== "practice";
-  pauseButton.disabled = !canPause() || (status !== "playing" && status !== "paused");
   resetButton.disabled = mode === "daily";
-  pauseButton.innerHTML = status === "paused" ? "<span aria-hidden=\"true\">▶</span> 继续" : "<span aria-hidden=\"true\">Ⅱ</span> 暂停";
   if (!finished) practiceSaveStatus.hidden = practiceSaveRetry.hidden = true;
-  if (status === "paused") {
-    overlay.hidden = false;
-    overlayTitle.textContent = "游戏暂停";
-    overlayCopy.textContent = "随时可以继续。";
-    overlayAction.textContent = "继续挑战";
-  } else if (finished) {
+  if (finished) {
     overlayTitle.focus({ preventScroll: true });
   } else {
     overlay.hidden = true;
@@ -558,10 +546,10 @@ function setStatus(nextStatus) {
     showLastRound(null);
     updatePracticeBest();
     lobbyData = null;
+    lobbyNextFetch = 0;
     drawLobby();
     refreshLobby(true);
   }
-  if (playing && document.hidden && autoPauseMode()) return togglePause();
   if (playing) requestAnimationFrame(() => boardElement.focus({ preventScroll: true }));
   syncMusic();
 }
@@ -585,6 +573,7 @@ function sprintTone(seconds) {
 function renderTimer() {
   const untimed = !Number.isFinite(remainingMs);
   const info = document.querySelector("#mode-info");
+  renderPace();
 
   info.hidden = !untimed && mode !== "endless";
   if (mode === "endless") {
@@ -654,7 +643,6 @@ function beginRound(replay = false, variant = null, resume = null) {
   mode = variant || (replay ? "replay" : "practice");
   localFrames = [];
   dailyAttempt = null;
-  if (status === "playing" && practiceRun?.checkpoint) writeLocal(pendingPrefix + practiceRun.id, null);
   if (variant) {
     practiceRun = null;
     extraMoves = [];
@@ -668,7 +656,7 @@ function beginRound(replay = false, variant = null, resume = null) {
   } else {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
     game = createSolvableBoard(seed);
-    practiceRun = { seed, moves: [] };
+    practiceRun = { seed, moves: [], steps: [], account: practiceRecords?.account?.username };
     startPracticeRecording(practiceRun);
   }
   bonusMs = 0;
@@ -682,7 +670,8 @@ function beginRound(replay = false, variant = null, resume = null) {
   }
   remainingMs = extraModes[mode]?.ms ?? ROUND_MS;
   delete timerElement.dataset.seconds;
-  deadline = Date.now() + remainingMs;
+  deadline = Date.now() + READY_MS + remainingMs;
+  setPace(practiceRun?.account);
   drag = null;
   keyboardRange = null;
   hint = null;
@@ -690,8 +679,8 @@ function beginRound(replay = false, variant = null, resume = null) {
   renderBoard();
   renderTimer();
   setFeedback("拖动框选数字，凑成 10 就能消除。");
-  if (resume && !hasAvailableMove(game.board)) setStatus("blocked");
-  else prepareRound(READY_MS);
+  if (resume && !hasAvailableMove(game.board)) setStatus(score === TOTAL_APPLES ? "complete" : "blocked");
+  else prepareRound(Number.isFinite(deadline) ? Math.max(0, deadline - remainingMs - Date.now()) : READY_MS);
   window.scrollTo(0, 0);
 }
 
@@ -738,10 +727,14 @@ function applySelection(selection) {
   if (mode === "special" || mode === "clean") extraMoves.push(move);
   if (mode === "endless") refill(inspected.apples);
   if (extraModes[mode]) renderTimer();
-  if (practiceRun?.checkpoint) rememberResult(practiceRun, deadline);
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard(inspected.apples);
   celebrateClear();
+  if (practiceRun) {
+    const elapsed = Math.min(ROUND_MS, ROUND_MS - (deadline - Date.now()));
+    practiceRun.steps.push([Math.max(practiceRun.steps.at(-1)?.[0] || 0, elapsed), score]);
+    renderPace();
+  }
   if (mode === "clean") {
     extraMoves.at(-1).push(maxCombo);
     saveClean();
@@ -804,28 +797,8 @@ function showHint() {
   } else setFeedback("目前没有可以消除的组合。");
 }
 
-function autoPauseMode() {
-  return mode === "practice" || mode === "training";
-}
-function canPause() {
-  return mode === "practice" || Boolean(extraModes[mode]);
-}
-function togglePause() {
-  if (!canPause()) return;
-  if (status === "playing") {
-    remainingMs = Math.max(0, deadline - Date.now());
-    renderTimer();
-    lastClearAt = null;
-    setStatus("paused");
-    setFeedback("已暂停，倒计时停止。");
-  } else if (status === "paused") {
-    deadline = Date.now() + remainingMs;
-    setStatus("playing");
-    setFeedback("挑战继续！");
-  }
-}
-
 async function apiRequest(path, body) {
+  const sent = Date.now();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), path === "/api/daily/move" ? 2400 : 7000);
   const options = { cache: "no-store", signal: controller.signal };
@@ -844,6 +817,7 @@ async function apiRequest(path, body) {
     if (!response.ok) {
       throw Object.assign(new Error(data.error || "暂时无法连接，请重试。"), { status: response.status });
     }
+    if (data.serverNow) sampleClock(sent, data.serverNow);
     return data;
   } finally { clearTimeout(timeout); }
 }
@@ -865,7 +839,6 @@ function loadPracticeRecords(full = false) {
       if (request !== practiceRecordsRequest) return null;
       practiceRecords = data;
       updatePracticeBest();
-      retryPendingResults();
       retryWeekly();
       return data;
     })
@@ -908,6 +881,7 @@ function renderPracticeRecords(container) {
   }
   const today = data?.day === practiceDay() ? data.today : null;
   if (container === practiceResultRecords) {
+    if (today?.myRank && practiceRun?.priorRank && practiceRun.saved) container.append(caption(rankChange(practiceRun.priorRank, today.myRank.rank, "开局前")));
     if (today?.myRank) container.append(rankText("p", "rank-goal", `今日练习最佳 · 第 ${today.myRank.rank} 名`));
     return;
   }
@@ -977,6 +951,8 @@ function startPracticeRecording(run) {
       throw new Error(`请重新登录 ${run.account} 后重试。`);
     }
     run.account = username;
+    run.priorRank = data.today.myRank?.rank;
+    if (run === practiceRun && mode === "practice") setPace(username);
     updatePracticeCue(run);
     if (!username) return null;
     const attempt = await apiRequest("/api/practice/start", { seed: run.seed, username });
@@ -1009,62 +985,6 @@ function showPracticeSynced(data) {
   showPracticeSync("saved", context ? `${message}（${context}）` : message);
 }
 
-// Persist only server-issued run IDs and moves. The server replays every move.
-const pendingPrefix = "practice-pending:";
-const submitting = new Set();
-
-function rememberResult(run, due = 0) {
-  if (!run?.id || !run.moves.length || run.saved) return;
-  writeLocal(pendingPrefix + run.id, JSON.stringify({ id: run.id, account: run.account, moves: run.moves, at: Date.now(), due }));
-}
-
-async function submitPracticeResult(attempt) {
-  submitting.add(attempt.id);
-  try {
-    const data = await apiRequest("/api/practice/finish", { id: attempt.id, moves: attempt.moves, view: "summary" });
-    if (data.result?.id !== attempt.id || !Number.isInteger(data.result.score)) {
-      throw new Error("服务器未确认本局成绩，请重试。");
-    }
-    writeLocal(pendingPrefix + attempt.id, null);
-    return data;
-  } finally {
-    submitting.delete(attempt.id);
-  }
-}
-
-async function retryPendingResults() {
-  if (!practiceRecords?.account || navigator.onLine === false) return;
-  let keys;
-  try { keys = Object.keys(localStorage).filter(key => key.startsWith(pendingPrefix)); }
-  catch { return; }
-  for (const key of keys) {
-    try {
-      const attempt = JSON.parse(readLocal(key));
-      if (!attempt || key !== pendingPrefix + attempt.id || submitting.has(attempt.id)) continue;
-      if (attempt.account && attempt.account !== practiceRecords?.account?.username) continue;
-      if (attempt.due && practiceRun?.id === attempt.id && status === "playing") continue;
-      if (attempt.due > Date.now() + ROUND_MS + 1000) continue;
-      if (attempt.due > Date.now()) {
-        setTimeout(retryPendingResults, Math.min(ROUND_MS, attempt.due - Date.now() + 10));
-        continue;
-      }
-      if (Date.now() - attempt.at >= 86400000) {
-        writeLocal(key, null);
-        continue;
-      }
-      const data = await submitPracticeResult(attempt);
-      if (data.account?.username !== practiceRecords?.account?.username) return;
-      practiceRecords = data;
-      updatePracticeBest();
-      if (practiceRun?.id === attempt.id) practiceRun.saved = true;
-      if (practiceRun?.id === attempt.id && isResult(status)) {
-        showPracticeSynced(data);
-        renderPracticeRecords(practiceResultRecords);
-      }
-    } catch { return; }
-  }
-}
-
 function saveGuestPractice(points) {
   if (points <= 0) return;
   const days = guestPracticeDays();
@@ -1090,7 +1010,7 @@ function finishPractice() {
 }
 
 async function syncPracticeResult(run) {
-  if (!run || run.saving || run.saved || submitting.has(run.id)) return;
+  if (!run || run.saving || run.saved) return;
   if (!run.start) startPracticeRecording(run);
   run.saving = true;
   showPracticeSync("pending", run.account ? `正在同步至 ${run.account}…` : "正在确认本局成绩去向…");
@@ -1099,6 +1019,7 @@ async function syncPracticeResult(run) {
     const attempt = run.id ? run : await run.start;
     if (!attempt) {
       saveGuestPractice(run.points);
+      rememberPace(run);
       updatePracticeBest();
       if (stillViewing()) {
         showPracticeSync("local", "本局成绩只记在本机，不会上榜。");
@@ -1110,8 +1031,11 @@ async function syncPracticeResult(run) {
       if (stillViewing()) showPracticeSync("local", "本局 0 分，未计入练习榜。");
       return;
     }
-    rememberResult(run);
-    const data = await submitPracticeResult(run);
+    const data = await apiRequest("/api/practice/finish", { id: run.id, moves: run.moves, view: "summary" });
+    if (data.result?.id !== run.id || data.result.score !== run.points) {
+      throw new Error("服务器未确认本局成绩，请重试。");
+    }
+    rememberPace(run);
     run.saved = true;
     if (practiceRecords?.account?.username !== data.account?.username) return;
     practiceRecords = data;
@@ -1189,6 +1113,7 @@ function renderRanks(error) {
     button.setAttribute("aria-pressed", String(button.dataset.board === rankBoard));
   }
 
+  ranksMore.hidden = !daily || !entries.length || entries.length >= dailyData.rankedCount;
   podium.hidden = !daily || !entries.length;
   podium.replaceChildren(...(daily ? entries.slice(0, 3).map(entry => rankEntry(entry, true)) : []));
   const listed = daily ? entries.slice(3) : entries;
@@ -1233,6 +1158,7 @@ function renderDailyPanel(data) {
   const { day, account, attempt, myRank, roundId, currentRoundId, pastRounds } = data;
   const past = pastRounds.find(round => round.roundId === roundId);
   dailyRoundPicker.hidden = !pastRounds.length;
+  archiveMore.hidden = !data.before;
   dailyRoundSelect.replaceChildren(
     new Option(`本轮 · ${roundLabel(currentRoundId)}`, currentRoundId),
     ...pastRounds.map(round => new Option(roundLabel(round.roundId, round.reset), round.roundId))
@@ -1263,6 +1189,7 @@ function renderDailyPanel(data) {
       highlight: myRank?.rank === 1 ? past ? "🏆 第 1 名" : "🏆 暂居榜首" : ""
     });
     appendComparison(data);
+    if (myRank && data.priorRank) dailySummaryContent.append(caption(rankChange(data.priorRank, myRank.rank, "上场")));
     if (myRank?.rank > 1 && myRank.aheadScore != null) {
       const gap = myRank.aheadScore - myRank.score;
       const target = `第 ${myRank.rank - 1} 名`;
@@ -1302,6 +1229,7 @@ function updateDailyCountdown() {
 
 async function openDaily({ roundId, syncError, resume } = {}) {
   const fromRound = status === "playing";
+  const preview = fromRound && dailyAttempt ? dailyPreviewText() : "";
   settings.open = false;
   mode = "daily";
   dailyAttempt = null;
@@ -1313,20 +1241,27 @@ async function openDaily({ roundId, syncError, resume } = {}) {
   if (roundId) params.set("round", roundId);
   history.replaceState(null, "", `?${params}`);
   const requestId = ++panelRequest;
-  dailyStatus.textContent = "正在加载今日挑战…";
+  dailyStatus.textContent = preview || "正在加载今日挑战…";
   dailyAccount.hidden = dailySummary.hidden = true;
   dailyCountdown.hidden = true;
   dailyRoundSelect.disabled = true;
   dailyRefresh.disabled = true;
   showRank(rankBoard);
   try {
-    const query = roundId ? `?round=${encodeURIComponent(roundId)}` : "";
-    const data = await apiRequest(`/api/daily${query}`);
+    const query = dailyQuery(roundId);
+    let data = await apiRequest("/api/daily" + query);
+    // The local timer can reach zero just ahead of the server clock.
+    if (requestId === panelRequest && fromRound && !syncError && data.attempt?.status === "playing" &&
+        data.attempt.remainingMs <= 1500) {
+      await new Promise(resolve => setTimeout(resolve, data.attempt.remainingMs + 75));
+      if (requestId !== panelRequest) return;
+      data = await apiRequest("/api/daily" + query);
+    }
     if (requestId !== panelRequest) return;
     dailyData = data;
     selectTarget(data);
     if (!selectedPastRound()) history.replaceState(null, "", "?daily=1");
-    dailyClockOffset = data.serverNow - Date.now();
+
     const saved = data.attempt && savedDaily(data.attempt);
     if ((saved || resume) && !syncError && data.attempt?.status === "playing") {
       playDaily(data.attempt);
@@ -1349,7 +1284,7 @@ async function openDaily({ roundId, syncError, resume } = {}) {
     }
   } catch {
     if (requestId !== panelRequest) return;
-    dailyStatus.textContent = "每日挑战暂时无法连接，请刷新重试。";
+    dailyStatus.textContent = (preview ? preview + " " : "") + "暂时无法连接，请联网后刷新。";
     dailyDate.textContent = "";
     if (rankBoard === "today") renderRanks("排行榜暂不可用");
   } finally {
@@ -1364,8 +1299,8 @@ function restoreDaily(attempt) {
   lastClearAt = attempt.sinceClearMs == null ? null : performance.now() - attempt.sinceClearMs;
   score = attempt.score;
   game = { board: decodeCells(attempt.board) };
-  remainingMs = attempt.remainingMs;
-  deadline = Date.now() + remainingMs + (attempt.readyMs ?? 0);
+  deadline = attempt.startedAt + attempt.durationMs - dailyClockOffset;
+  remainingMs = Math.max(0, Math.min(attempt.durationMs, deadline - Date.now()));
   renderBoard();
   renderTimer();
 }
@@ -1379,19 +1314,25 @@ function playDaily(attempt) {
   history.replaceState(null, "", "?daily=1&round=" + encodeURIComponent(attempt.roundId));
   attempt.leaderScore = dailyData?.leaderboard[0]?.score ?? null;
   syncNotice();
+  setPace(dailyData?.account?.username);
   restoreDaily(attempt);
   recoverDaily(attempt, savedDaily(attempt));
-  prepareRound(attempt.readyMs);
+  prepareRound(Math.max(0, attempt.startedAt - dailyClockOffset - Date.now()));
   window.scrollTo(0, 0);
 }
 
 const dailySync = document.querySelector("#daily-sync");
 function syncNotice(message = "") {
+  clearTimeout(syncFlash);
   dailySync.hidden = !message;
   dailySync.textContent = message;
 }
 function queueKey(attempt) {
   return `daily-pending:${attempt.roundId}:${attempt.startedAt}:${attempt.nickname}`;
+}
+function offlineNotice() {
+  return !pendingDailyMoves.length ? "网络已断开" : savedDaily(dailyAttempt)?.score === score
+    ? "离线 · 已暂存" : "离线 · 请勿关闭";
 }
 function persistDaily(base = dailyAttempt) {
   const key = queueKey(base);
@@ -1399,7 +1340,8 @@ function persistDaily(base = dailyAttempt) {
     revision: base.revision, board: base.board, moves: pendingDailyMoves,
     score: pendingDailyMoves.at(-1).score
   } : null;
-  writeLocal(key, value && JSON.stringify(value));
+  const stored = writeLocal(key, value && JSON.stringify(value));
+  if (value && !stored && dailyAttempt) syncNotice("无法暂存 · 请勿关闭");
 }
 function savedDaily(attempt) {
   try {
@@ -1450,8 +1392,10 @@ function submitDailyMove(selection, result, changed) {
   persistDaily();
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard(changed);
+  renderPace();
   if (!dailySave) dailySave = saveDailyMoves(pendingDailyMoves);
   celebrateClear();
+  if (!hasAvailableMove(game.board)) previewDaily();
 }
 
 function waitForConnection(delay) {
@@ -1473,7 +1417,7 @@ async function saveDailyMoves(queue) {
   const active = () => queue === pendingDailyMoves && dailyAttempt !== null;
   let failures = 0;
   const warning = setTimeout(() => {
-    if (active() && !failures && queue.length) syncNotice("成绩同步中…");
+    if (active() && !failures && queue.length) syncNotice(navigator.onLine ? "成绩同步中…" : offlineNotice());
   }, 650);
   try {
     while (queue.length && queue === pendingDailyMoves) {
@@ -1490,7 +1434,7 @@ async function saveDailyMoves(queue) {
           if (active()) openDaily({ roundId, syncError: rejected ? error.message : null });
           return;
         }
-        if (active()) syncNotice(`网络不稳，已确认 ${base.score} 分 · 正在重试`);
+        if (active()) syncNotice(!navigator.onLine ? offlineNotice() : `网络不稳，已确认 ${base.score} 分 · 正在重试`);
         const delay = 250 * 2 ** Math.min(failures++, 3);
         const left = until - Date.now();
         await waitForConnection(Math.min(delay, left < 3000 ? 300 : 2000, Math.max(0, left)));
@@ -1501,6 +1445,7 @@ async function saveDailyMoves(queue) {
       const { attempt } = response;
       if (attempt.status === "finished") {
         if (!active()) { refreshLobby(true); return; }
+        dailyAttempt = attempt;
         rankBoard = "today";
         openDaily({ roundId });
         return;
@@ -1509,6 +1454,7 @@ async function saveDailyMoves(queue) {
         if (!active()) return;
         queue.length = 0;
         drag = keyboardRange = null;
+        overlay.hidden = true;
         restoreDaily({ ...attempt, leaderScore });
         persistDaily();
         syncNotice("对局有变化，已恢复服务器进度");
@@ -1516,11 +1462,14 @@ async function saveDailyMoves(queue) {
       }
       queue.splice(0, attempt.revision - revision);
       base = { ...attempt, leaderScore };
-      if (active()) dailyAttempt = base;
+      if (active()) {
+        dailyAttempt = base;
+        if (!overlay.hidden) previewDaily();
+      }
       persistDaily(base);
       failures = 0;
     }
-    if (active()) syncNotice();
+    if (active()) syncedNotice();
     else if (queue === pendingDailyMoves) refreshLobby(true);
   } finally {
     clearTimeout(warning);
@@ -1539,8 +1488,9 @@ function goHome() {
   setStatus("intro");
 }
 
-boardElement.addEventListener("pointerdown", (event) => {
-  if (status !== "playing" || drag || !event.isPrimary || event.button !== 0 || Date.now() >= deadline) return;
+const boardFrame = boardElement.parentElement;
+boardFrame.addEventListener("pointerdown", (event) => {
+  if (!overlay.hidden || status !== "playing" || drag || !event.isPrimary || event.button !== 0 || Date.now() >= deadline) return;
   const rect = boardElement.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const point = pointFromEvent(event, rect);
@@ -1568,6 +1518,12 @@ function updateDrag(event) {
   if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return false;
   const point = pointFromEvent(event, drag.rect);
   const end = drag.snapToCells ? gridCell(point) : point;
+  if (drag.snapToCells && drag.moved && event.type === "pointermove") {
+    // Ignore sub-cell jitter while dragging. Release always uses the actual endpoint.
+    for (const axis of ["x", "y"]) {
+      if (Math.abs(point[axis] - drag.end[axis] - .5) < .57) end[axis] = drag.end[axis];
+    }
+  }
   const changed = !drag.moved || end.x !== drag.end.x || end.y !== drag.end.y;
   drag.moved = true;
   drag.end = end;
@@ -1580,27 +1536,31 @@ function cancelDrag(event) {
 }
 boardElement.addEventListener("pointercancel", cancelDrag);
 boardElement.addEventListener("lostpointercapture", cancelDrag);
-window.addEventListener("resize", () => cancelDrag());
+window.addEventListener("resize", () => {
+  if (!drag) return;
+  const rect = boardElement.getBoundingClientRect();
+  if (Math.abs(rect.width - drag.rect.width) > 12) cancelDrag();
+  else drag.rect = rect;
+});
 window.addEventListener("blur", () => cancelDrag());
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     cancelDrag();
     stopWhistle();
     checkExpiry();
-    if (status === "playing" && autoPauseMode()) togglePause();
   }
   syncMusic();
   if (!document.hidden) {
-    if (status !== "playing") retryPendingResults();
     retryWeekly();
-    refreshLobby(true);
+    lobbyActive();
+    refreshLobby();
     updateDailyCountdown();
     clearTimeout(clockTimeout);
     tickRound();
   }
 });
 boardElement.addEventListener("keydown", (event) => {
-  if (status !== "playing" || drag || Date.now() >= deadline) return;
+  if (!overlay.hidden || status !== "playing" || drag || Date.now() >= deadline) return;
   const directions = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
   const direction = directions[event.key];
   if (direction) {
@@ -1620,7 +1580,7 @@ boardElement.addEventListener("keydown", (event) => {
   }
 });
 
-overlayAction.addEventListener("click", () => { settings.open = false; status === "paused" ? togglePause() : restartLocal(); });
+overlayAction.addEventListener("click", () => { settings.open = false; restartLocal(); });
 document.querySelector("#practice-entry").addEventListener("click", () => beginRound());
 document.querySelector("#practice-records-entry").addEventListener("click", openPracticeRecords);
 document.querySelector("#practice-records-play").addEventListener("click", () => beginRound());
@@ -1924,7 +1884,6 @@ document.querySelector("#result-practice").addEventListener("click", () => begin
 document.querySelector("#round-back").addEventListener("click", goHome);
 document.querySelector("#home").addEventListener("click", goHome);
 hintButton.addEventListener("click", () => { settings.open = false; showHint(); });
-pauseButton.addEventListener("click", () => { settings.open = false; togglePause(); });
 resetButton.addEventListener("click", () => { settings.open = false; restartLocal(); });
 function setPale(active) {
   paleButton.setAttribute("aria-pressed", String(active));
@@ -1977,12 +1936,8 @@ function tickRound() {
   if (status !== "playing" || !Number.isFinite(remainingMs)) return;
   clearTimeout(clockTimeout);
   remainingMs = Math.max(0, deadline - Date.now());
-  if (mode === "practice" && remainingMs > 0 && remainingMs <= 5000 && practiceRun?.id && !practiceRun.checkpoint) {
-    practiceRun.checkpoint = true;
-    rememberResult(practiceRun, deadline);
-  }
   if (!document.hidden || !remainingMs) renderTimer();
-  if (!remainingMs && mode === "daily" && dailySave) syncNotice("时间到，正在核对得分…");
+  if (!remainingMs && mode === "daily" && overlay.hidden) previewDaily();
   if (remainingMs > 0 || (mode === "daily" && dailySave)) {
     const delay = document.hidden ? 1000 : 250;
     clockTimeout = setTimeout(tickRound, remainingMs > 0 ? Math.min(delay, remainingMs) : delay);
@@ -2001,10 +1956,13 @@ function checkExpiry() {
   if (status === "playing" && Date.now() >= deadline) tickRound();
 }
 
+window.addEventListener("offline", () => {
+  if (mode === "daily" && status === "playing") syncNotice(offlineNotice());
+});
 window.addEventListener("online", () => {
+  if (mode === "daily" && status === "playing" && !pendingDailyMoves.length) syncNotice();
   if (practiceRecords) retryWeekly();
   else loadPracticeRecords();
-  retryPendingResults();
   refreshLobby(true);
   if (status === "daily-menu" && !dailyData && !dailyRefresh.disabled) dailyRefresh.click();
 });
@@ -2012,7 +1970,9 @@ window.addEventListener("pageshow", checkExpiry);
 window.addEventListener("pagehide", checkExpiry);
 setInterval(() => {
   if (status === "playing") checkExpiry();
-  else if (status === "intro") refreshLobby();
+  else if (status === "intro" && !document.hidden) {
+    refreshLobby();
+  }
   else if (status === "daily-menu" && !document.hidden) updateDailyCountdown();
 }, 1000);
 updatePracticeBest();

@@ -83,6 +83,28 @@ async function openSpecial(week) {
     const end = new Date(Date.parse(data.week) + 6 * 86400000).toISOString().slice(5, 10);
     extraBody.replaceChildren();
     if (data.weeks.length) extraBody.append(picker);
+    function more(label, load) {
+      const button = action(label, async () => {
+        button.disabled = true;
+        try {
+          const again = await load();
+          button.hidden = !again;
+          button.textContent = label;
+        } catch { button.textContent = "加载失败，点此重试"; }
+        finally { button.disabled = false; }
+      }, "text-button");
+      extraBody.append(button);
+    }
+    if (data.before) more("更早期次", async () => {
+      const page = await apiRequest("/api/daily/special?before=" + encodeURIComponent(data.before));
+      if (request !== extraRequest) return;
+      for (const id of page.weeks) {
+        if (id !== data.week) picker.add(new Option("往期 · " + id, id));
+      }
+      data.before = page.before;
+      picker.focus();
+      return data.before;
+    });
     extraBody.append(rankText("strong", "", "🏅 " + data.week + " 至 " + end));
     if (past) extraBody.append(caption("本期已结束，以下为最终排行。"));
     else extraBody.append(caption("每周一北京时间零点换图。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可反复挑战，登录后取本周最高分，同分并列。"), start);
@@ -95,6 +117,12 @@ async function openSpecial(week) {
     const list = rankText("ol", "rank-list", "");
     for (const row of data.leaderboard) list.append(rankEntry(row, false, true));
     extraBody.append(data.total ? list : caption(past ? "本期没有上榜成绩。" : "本周还没有成绩，来拿下第一名吧。"));
+    if (data.total > data.leaderboard.length) more("加载更多名次", async () => {
+      const page = await apiRequest("/api/daily/special?week=" + data.week + "&offset=" + list.childElementCount);
+      if (request !== extraRequest) return;
+      for (const row of page.leaderboard) list.append(rankEntry(row, false, true));
+      return list.childElementCount < page.total && page.leaderboard.length;
+    });
   } catch {
     if (request === extraRequest) extraBody.replaceChildren(action("网络异常，重新加载", () => openSpecial(week)));
   }

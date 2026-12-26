@@ -782,3 +782,30 @@ a { color: inherit; }
 @media (max-width: 360px) {
   .overlay-card .result-links .text-button { font-size: 13px; padding-inline: 2px; }
 }
+
+.lobby-cover picture { display: contents; }
+#archive-more, #ranks-more {
+  flex: none; padding: 5px 9px; min-height: 36px; color: #1e5981; background: #fff;
+  border: 1px solid #98bfd6; border-radius: 8px; font-weight: 700; font-size: 13px;
+}
+#ranks-more { display: block; margin: 10px auto; }
+#daily-target input { min-width: 0; font-size: 16px; }
+#daily-target .record-note { margin: 0; }
+.board-frame:has(#overlay[hidden]) { touch-action: none; }
+.game-overlay { touch-action: pan-y; }
+#pace {
+  display: flex; align-items: center; gap: 8px; margin: 6px 7px -4px;
+  color: #234960; font: 700 12px/16px system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#pace b { position: relative; flex: 1; height: 6px; border-radius: 4px; background: #effaff; }
+#pace i { display: block; background: #22769d; border-radius: inherit; height: 100%; }
+#pace em { position: absolute; top: -3px; width: 3px; height: 12px; border-radius: 2px; background: #955414; }
+@media (max-width: 540px) and (orientation: portrait) {
+  .game-shell { height: calc(100svh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))); }
+  .game-shell:has(#pace:not([hidden])) { grid-template-rows: auto auto auto minmax(0, 1fr); }
+}
+@media (max-width: 370px) {
+  .daily-round-picker { gap: 4px; padding-inline: 5px; }
+  .daily-round-picker select { font-size: 12px; }
+}

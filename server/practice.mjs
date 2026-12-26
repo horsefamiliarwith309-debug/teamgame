@@ -94,7 +94,7 @@ async function finishRun(db, account, body, now) {
     score += result.cleared;
   }
 
-  await db.batch([
+  const [record] = await db.batch([
     db.prepare(`
       INSERT INTO practice_records (day, user_id, score, recorded_at)
       SELECT ?, user_id, ?, ? FROM practice_runs WHERE id = ? AND final_score IS NULL AND ? > 0
@@ -103,7 +103,7 @@ async function finishRun(db, account, body, now) {
     `).bind(beijingDay(now), score, now, run.id, score),
     db.prepare('UPDATE practice_runs SET final_score = ? WHERE id = ? AND final_score IS NULL').bind(score, run.id)
   ]);
-  db.rankCache?.invalidate('practice');
+  if (record.changes !== 0) db.rankCache?.invalidateKeys('practice:' + beijingDay(now), 'practice:history');
   const saved = await db.prepare('SELECT final_score FROM practice_runs WHERE id = ?').bind(run.id).first();
   return receipt(saved.final_score);
 }

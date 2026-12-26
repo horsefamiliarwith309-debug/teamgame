@@ -28,7 +28,7 @@ export function weeklyGoal(picks, today, rival, limit) {
   return floor < limit ? { points: floor + 1, rank: null, total: base + floor + 1 } : null;
 }
 
-export async function weekly(db, account, today, now, requested, summaryOnly = false) {
+export async function weekly(db, account, today, now, requested, summaryOnly = false, offset = 0) {
   const current = monday(today);
   const { results } = summaryOnly ? { results: [] } : await cached(db, 'daily:weeks:' + current, now, 60000, async () => db.prepare(`
     SELECT DISTINCT date(substr(day,1,10), '-6 days', 'weekday 1') AS week
@@ -71,9 +71,9 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
       AND excluded = 0 AND unranked = 0 LIMIT 1
   `).bind(week, end, now).first());
   return {
-    ...(!summaryOnly && { report: await cached(db, 'daily:report:' + week, now, 60000, () => weeklyReport(db, week, end, now)) }),
+    ...(!summaryOnly && !offset && { report: await cached(db, 'daily:report:' + week, now, 60000, () => weeklyReport(db, week, end, now)) }),
     week, weeks, settled: week !== current && !active, total: rows[0]?.total ?? 0,
-    leaderboard: rows.slice(0, summaryOnly ? 1 : 50).map(({ nickname, avatar, title, score, days, rank, user_id }) =>
+    leaderboard: rows.slice(offset, offset + (summaryOnly ? 1 : 50)).map(({ nickname, avatar, title, score, days, rank, user_id }) =>
       ({ nickname, avatar, title, score, days, rank, isMe: Number(account?.id === user_id) })),
     mine: mine ? { rank: mine.rank, score: mine.score, picks, goal } : null
   };

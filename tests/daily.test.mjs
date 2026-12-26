@@ -204,6 +204,9 @@ test('honors aggregate settled days and daily rank includes players below the to
   assert.equal(daily.leaderboard.length, 50);
   assert.equal(daily.rankedCount, 51);
   assert.equal(daily.myRank.rank, 51);
+  const next = await api('/ranks?round=2026-12-24T00&offset=50', session);
+  assert.deepEqual(next.leaderboard, [daily.myRank]);
+  assert.ok((await api('/ranks?round=2026-12-24T00&offset=-1', session)).error);
   assert.equal(daily.myRank.nickname, '我');
   assert.equal(Object.hasOwn(daily.myRank, 'user_id'), false);
   assert.deepEqual(daily.pastRounds[0], { roundId: '2026-12-24', reset: 1 });
@@ -753,7 +756,14 @@ test('personal playback requires ownership and a finish, champion film waits for
   assert.deepEqual((await (await api('/lobby', alice)).json()).lastResult,
     { roundId, username: '录像甲', score: mine.score, rank: 1 });
   assert.equal((await (await api('/lobby', null)).json()).lastResult, null);
-  assert.equal((await (await api('', alice)).json()).previousBest, mine.score);
+  const next = await (await api('', alice)).json();
+  assert.equal(next.previousBest, mine.score);
+  assert.deepEqual(next.pace.at(-1), [mine.moves.at(-1)[4], mine.score]);
+  assert.deepEqual((await (await api('', null)).json()).pace, []);
+  assert.equal((await api('/opponents?q=录像甲', null)).status, 401);
+  assert.deepEqual((await (await api('/opponents?q=甲', bob)).json()).opponents,
+    [{ name: '录像甲', score: mine.score, current: false }]);
+  assert.deepEqual((await (await api('/opponents?q=乙', bob)).json()).opponents, []);
   assert.deepEqual((await (await api('', bob)).json()).opponents,
     [{ name: '录像甲', score: mine.score, current: false }]);
   assert.deepEqual((await (await api('', null)).json()).opponents, []);
@@ -768,6 +778,7 @@ test('personal playback requires ownership and a finish, champion film waits for
   env.DB.rankCache.invalidate(); // Direct fixture write bypasses adminApi.
   assert.equal((await api(publicFilm, null)).status, 404);
   assert.equal((await api('/profile?name=录像甲', bob)).status, 404);
+  assert.deepEqual((await (await api('/opponents?q=甲', bob)).json()).opponents, []);
   assert.deepEqual((await (await api('', bob)).json()).opponents, []);
 });
 
@@ -821,4 +832,36 @@ test('special puzzle uses a shared board, validates moves and rolls over indepen
   assert.equal((await history(puzzle.week, body)).status, 409);
   assert.equal((await history('2030-01-01')).status, 404);
   assert.equal(env.sqlite.prepare('SELECT count(*) AS n FROM special_boards').get().n, 2);
+});
+
+test('round and puzzle archives page without duplicates and support direct older links', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  t.mock.method(Date, 'now', () => dailyTime);
+  const api = path => dailyApi(request('/api/daily' + path), env).then(r => r.json());
+  const board = '1'.repeat(160);
+  for (let n = 1; n <= 14; n++) {
+    const date = new Date(Date.UTC(2026, 11, 21 - n * 7)).toISOString().slice(0, 10);
+    const day = date + 'T00';
+    env.sqlite.prepare('INSERT INTO daily_boards VALUES (?,?)').run(day, board);
+    env.sqlite.prepare('INSERT INTO special_boards VALUES (?,?)').run(date, board);
+    env.sqlite.prepare(`INSERT INTO daily_attempts
+      (day,user_id,nickname,avatar,board,score,started_at,expires_at)
+      VALUES (?, 'viewer', '小王', '🐱', ?, 1, 0, 90000)`).run(day, board);
+  }
+  const daily = await api('');
+  assert.equal(daily.pastRounds.length, 12);
+  const past = await api('/archive?before=' + daily.before);
+  assert.equal(past.before, null);
+  assert.equal(new Set([...daily.pastRounds, ...past.pastRounds].map(r => r.roundId)).size, 14);
+  const last = past.pastRounds.at(-1).roundId;
+  assert.equal((await api('?round=' + last)).roundId, last);
+  const weekly = await api('/special');
+  assert.equal(weekly.weeks.length, 12);
+  const more = await api('/special?before=' + weekly.before);
+  assert.equal(more.before, null);
+  assert.equal(new Set([...weekly.weeks, ...more.weeks]).size, 14);
+  const old = await api('/special?week=' + more.weeks.at(-1));
+  assert.equal(old.week, more.weeks.at(-1));
+  assert.equal(old.board, null);
 });

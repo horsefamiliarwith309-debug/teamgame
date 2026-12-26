@@ -188,16 +188,31 @@
       content.append(hero);
       if (mine.goal) content.append(note(goalText(mine.goal) + "，按当前排名估算。"));
     }
-    content.append(rankText("h3", "", (settled ? "最终排名" : "实时排名") + " · " + total + " 人" + (total > 50 ? "（前 50 名）" : "")));
+    content.append(rankText("h3", "", (settled ? "最终排名" : "实时排名") + " · " + total + " 人"));
     const list = rankText("ol", "rank-list", "");
-    for (const row of leaderboard) {
+    function addRow(row) {
       const entry = rankEntry(row, false, true);
       if (row.rank === 1) entry.querySelector(".rank-place").textContent = "🥇";
       entry.insertBefore(rankText("small", "", row.days + " 天"), entry.lastChild);
       entry.classList.add("weekly-row");
       list.append(entry);
     }
+    leaderboard.forEach(addRow);
     content.append(leaderboard.length ? list : note("本周还没有得分，完成每日挑战即可上榜。"));
+    if (total > leaderboard.length) {
+      const more = action("加载更多名次", async () => {
+        more.disabled = true;
+        try {
+          const page = await apiRequest("/api/daily/weekly?week=" + week + "&offset=" + list.childElementCount);
+          if (page.week !== week || !list.isConnected) return;
+          page.leaderboard.forEach(addRow);
+          more.hidden = list.childElementCount >= page.total || !page.leaderboard.length;
+          more.textContent = "加载更多名次";
+        } catch { more.textContent = "重试加载"; }
+        finally { more.disabled = false; }
+      }, "text-button");
+      content.append(more);
+    }
   }
 
   async function open(view, week, titles = false) {
