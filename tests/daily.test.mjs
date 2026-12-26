@@ -17,6 +17,7 @@ const adminSql = await readFile(new URL('../drizzle/0003_player_management.sql',
 const comboSql = await readFile(new URL('../drizzle/0004_daily_combo.sql', import.meta.url), 'utf8');
 const resetPasswordSql = await readFile(new URL('../drizzle/0005_reset_password.sql', import.meta.url), 'utf8');
 const profileSql = await readFile(new URL('../drizzle/0006_player_profiles.sql', import.meta.url), 'utf8');
+const extraSql = await readFile(new URL('../drizzle/0007_replays_special.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -29,6 +30,7 @@ function database() {
   sqlite.exec(comboSql);
   sqlite.exec(resetPasswordSql);
   sqlite.exec(profileSql);
+  sqlite.exec(extraSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -691,4 +693,99 @@ test('ranking queries are shared across viewers without sharing identity, picks 
   now += 30000;
   await view(null);
   assert.equal(count('SUM(score) AS points'), 2);
+});
+
+test('personal playback requires ownership and a finish, champion film waits for all timers', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = Date.parse('2026-12-24T11:59:00+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const alice = await account(env, '录像甲');
+  const bob = await account(env, '录像乙');
+  const { roundId } = dailyWindow(now);
+  const api = (path, session, body) => dailyApi(request('/api/daily' + path, session, body), env);
+  const film = '/playback?round=' + roundId;
+  const publicFilm = film + '&view=champion';
+  const { attempt } = await (await api('/start', alice, { roundId })).json();
+  const { clearSelection, findAvailableMove } = globalThis.FruitBoxEngine;
+  let cells = decodeBoard(attempt.board);
+  const selections = [];
+  for (let i = 0; i < 3; i++) {
+    const sel = findAvailableMove(cells);
+    selections.push(sel);
+    cells = clearSelection(cells, sel).board;
+  }
+  now += 3500;
+  const packet = { roundId, revision: 0, selections };
+  const saved = await (await api('/move', alice, packet)).json();
+  assert.ok(saved.accepted);
+  assert.equal((await (await api('/move', alice, packet)).json()).accepted, false);
+  assert.equal((await api(film, null)).status, 401);
+  assert.equal((await api(film, alice)).status, 404);
+  assert.equal((await api(publicFilm, null)).status, 403);
+  now += 50000;
+  const other = await (await api('/start', bob, { roundId })).json();
+  now = attempt.startedAt + 90000;
+  const mine = await (await api(film, alice)).json();
+  assert.equal(mine.moves.length, 3);
+  assert.equal(mine.score, saved.attempt.score);
+  assert.equal(mine.board, attempt.board);
+  assert.equal((await api(film, bob)).status, 404);
+  assert.equal((await api(publicFilm, bob)).status, 403);
+  now = other.attempt.startedAt + 90000;
+  const winner = await (await api(publicFilm, null)).json();
+  assert.deepEqual(winner, mine);
+  const past = await (await api('?round=' + roundId, null)).json();
+  assert.equal(past.canWatch, true);
+  assert.equal(past.canReview, false);
+  const card = await (await api('/profile?name=录像甲', bob)).json();
+  assert.equal(card.best, mine.score);
+  assert.equal(card.versus.losses, 1);
+  assert.ok(!('id' in card || 'board' in card));
+  env.sqlite.exec("UPDATE daily_attempts SET excluded=1 WHERE nickname='录像甲'");
+  assert.equal((await api(publicFilm, null)).status, 404);
+  assert.equal((await api('/profile?name=录像甲', bob)).status, 404);
+});
+
+test('special puzzle uses a shared board, validates moves and rolls over independently on Monday', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = Date.parse('2026-12-27T23:59:58+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const username = '特别挑战';
+  const alice = await account(env, username);
+  const api = (cookie, body) => dailyApi(request('/api/daily/special', cookie, body), env);
+  const puzzle = await (await api(null)).json();
+  assert.equal(puzzle.week, '2026-12-21');
+  assert.equal((await (await api(alice)).json()).board, puzzle.board);
+  const moves = [];
+  let cells = decodeBoard(puzzle.board);
+  const { findAvailableMove, clearSelection } = globalThis.FruitBoxEngine;
+  while (moves.length < 25) {
+    const sel = findAvailableMove(cells);
+    if (!sel) break;
+    cells = clearSelection(cells, sel).board;
+    moves.push([sel.top, sel.right, sel.bottom, sel.left]);
+  }
+  const body = { username, week: puzzle.week, moves, score: 9999 };
+  assert.equal((await api(null, body)).status, 401);
+  assert.equal((await api(alice, { ...body, username: '别的玩家' })).status, 401);
+  for (const invalid of [[], [moves[0]], [[1,1,1,1]], [...moves, moves[0]], [moves[0], moves[0]]]) {
+    assert.equal((await api(alice, { ...body, moves: invalid })).status, 400);
+  }
+  const result = await (await api(alice, body)).json();
+  assert.equal(result.result, cells.filter(cell => !cell.active).length);
+  assert.equal(result.myRank.rank, 1);
+  const guest = await (await api(null)).json();
+  assert.equal(guest.myRank, null);
+  assert.equal(guest.leaderboard[0].score, result.result);
+  assert.equal(guest.leaderboard[0].isMe, 0);
+  assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM practice_records').get().n, 0);
+  assert.equal(env.sqlite.prepare('SELECT COUNT(*) AS n FROM daily_attempts').get().n, 0);
+  now += 2000;
+  assert.equal((await api(alice, body)).status, 409);
+  const next = await (await api(alice)).json();
+  assert.equal(next.total, 0);
+  assert.equal(next.week, '2026-12-28');
+  assert.notEqual(next.board, puzzle.board);
 });

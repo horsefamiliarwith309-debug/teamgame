@@ -1,5 +1,6 @@
 import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
+import { special, playback, profile } from './features.mjs';
 import { weekly, personal } from './records.mjs';
 import { getAccount } from './account.mjs';
 
@@ -124,10 +125,23 @@ async function getDaily(db, window, account, now, requested, lobby = false) {
   // Only a player who finished this exact round may see the original grid.
   const original = view?.status === 'finished'
     ? await db.prepare('SELECT board FROM daily_boards WHERE day = ?').bind(roundId).first() : null;
+  const previous = original && !attempt.excluded && roundId === window.roundId ? await db.prepare(`
+    SELECT MAX(score) AS best, MAX(max_combo) AS combo FROM daily_attempts
+    WHERE user_id=? AND excluded=0 AND day<? AND (finished_at IS NOT NULL OR expires_at<=?)
+  `).bind(account.id, roundId, now).first() : null;
+  const champion = roundId !== window.roundId && ranks.results[0]?.score ? await db.prepare(`
+    SELECT 1 FROM daily_attempts WHERE day=? AND user_id=? AND revision>0 AND replay<>'[]'
+      AND NOT EXISTS (SELECT 1 FROM daily_attempts WHERE day=? AND finished_at IS NULL AND expires_at>?)
+  `).bind(roundId, ranks.results[0].user_id, roundId, now).first() : null;
   return json({
+    canWatch: Boolean(champion),
+    personalBest: Boolean(previous && attempt.score > (previous.best ?? 0)),
+    firstCentury: Boolean(previous && attempt.score >= 100 && previous.best < 100),
+    comboBest: Boolean(previous && attempt.max_combo >= 5 && attempt.max_combo > (previous.combo ?? 0)),
     day: roundId.slice(0, 10),
     roundId,
     goal: stats?.mine?.goal ?? null,
+    canReview: Boolean(original && attempt.revision && JSON.parse(attempt.replay).length === attempt.revision),
     replayBoard: original?.board.length === BOARD_SIZE && /^[1-9]+$/.test(original.board) ? original.board : null,
     currentRoundId: window.roundId,
     pastRounds: historical.results,
@@ -235,9 +249,17 @@ async function recordMove(db, userId, body, now) {
   let combo = attempt.combo;
   let peak = attempt.max_combo;
   let last = attempt.last_score_at;
+  const replay = JSON.parse(attempt.replay);
+  const recording = replay.length === revision;
   for (const selection of selections) {
     const result = clearSelection(cells, selection);
     if (!result.cleared) return json({ attempt: attemptView(attempt, now), accepted: false });
+    if (recording) {
+      const removed = cells.filter(cell => cell.active && !result.board[cell.id].active);
+      const rows = removed.map(cell => cell.row);
+      const cols = removed.map(cell => cell.column);
+      replay.push([Math.min(...rows), Math.max(...cols) + 1, Math.max(...rows) + 1, Math.min(...cols), now - attempt.started_at]);
+    }
     cells = result.board;
     score += result.cleared;
     // A batch can span multiple streaks. A client may break a streak, never extend the clock.
@@ -249,10 +271,10 @@ async function recordMove(db, userId, body, now) {
   const finished = score === BOARD_SIZE || !hasAvailableMove(cells);
   const updated = await db.prepare(`
     UPDATE daily_attempts SET board = ?, score = ?, revision = revision + ?, last_score_at = ?, finished_at = ?,
-      combo = ?, max_combo = MAX(max_combo, ?)
+      combo = ?, max_combo = MAX(max_combo, ?), replay = ?
     WHERE day = ? AND user_id = ? AND revision = ? AND finished_at IS NULL AND expires_at > ?
     RETURNING *
-  `).bind(board, score, selections.length, now, finished ? now : null, combo, peak, roundId, userId, revision, now).first();
+  `).bind(board, score, selections.length, now, finished ? now : null, combo, peak, JSON.stringify(replay), roundId, userId, revision, now).first();
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   if (finished) db.rankCache?.invalidate('daily');
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
@@ -267,6 +289,11 @@ export async function dailyApi(request, env) {
     return getHonors(env.DB, window, now);
   }
   const account = await getAccount(request, env.DB);
+  if (request.method === 'GET') {
+    if (url.pathname === '/api/daily/playback') return playback(env.DB, account, window, now, url.searchParams);
+    if (url.pathname === '/api/daily/profile') return profile(env.DB, account, window, now, url.searchParams.get('name'));
+    if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now);
+  }
   if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {
     return getDaily(env.DB, window, account, now, null, true);
   }
@@ -284,7 +311,7 @@ export async function dailyApi(request, env) {
   if (request.method === 'GET' && url.pathname === '/api/daily') {
     return getDaily(env.DB, window, account, now, url.searchParams.get('round'));
   }
-  if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move', '/api/daily/title', '/api/daily/activity'].includes(url.pathname)) {
+  if (request.method !== 'POST' || !['/api/daily/start', '/api/daily/move', '/api/daily/title', '/api/daily/activity', '/api/daily/special'].includes(url.pathname)) {
     return json({ error: '找不到这个入口。' }, 404);
   }
   if (!account) return json({ error: '请先登录再参加每日挑战。' }, 401);
@@ -296,6 +323,7 @@ export async function dailyApi(request, env) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: '请求格式无效。' }, 400); }
   if (!body || typeof body !== 'object') return json({ error: '请求格式无效。' }, 400);
+  if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now, body);
   if (url.pathname === '/api/daily/title') {
     const { title } = body;
     if (title !== null) {

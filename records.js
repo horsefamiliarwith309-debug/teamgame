@@ -81,6 +81,7 @@
         average: values.length ? Math.round(values.reduce((sum, r) => sum + r.score, 0) * 10 / values.length) / 10 : null };
     }
     function showTitles() {
+      markTitlesRead(account.username, achievements);
       const unlocked = achievements.filter(a => a.earned).length;
       const message = note("已解锁 " + unlocked + " / " + achievements.length + " · 点已佩戴的称号可卸下");
       const list = rankText("div", "achievements", "");
@@ -199,7 +200,7 @@
     content.append(leaderboard.length ? list : note("本周还没有得分，完成每日挑战即可上榜。"));
   }
 
-  async function open(view, week) {
+  async function open(view, week, titles = false) {
     const id = ++generation;
     title.textContent = { weekly: "本周累计", personal: "我的战绩", overview: "运营数据概览" }[view];
     content.replaceChildren(note("正在加载…"));
@@ -211,7 +212,10 @@
       content.replaceChildren();
       if (view === "overview") showOverview(result);
       else if (view === "weekly") showWeekly(result);
-      else showPersonal(result);
+      else {
+        showPersonal(result);
+        if (titles) content.querySelector(".personal-tabs").lastChild.click();
+      }
     } catch {
       if (id !== generation) return;
       if (view === "personal" && !practiceRecords?.account) {
@@ -227,6 +231,7 @@
   for (const button of document.querySelectorAll("[data-record]")) {
     button.onclick = () => open(button.dataset.record);
   }
+  document.querySelector("#titles-open").onclick = () => open("personal", null, true);
   const week = initialPage.get("week");
   if (!initialPage.has("daily") && /^\d{4}-\d{2}-\d{2}$/.test(week)) open("weekly", week);
 })();

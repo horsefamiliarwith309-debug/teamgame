@@ -18,7 +18,7 @@ const showTeamReport = (() => {
   }
   format.onclick = () => setTextMode(details.hidden);
 
-  function makeCard({ label, points, clears, peak, rank, account, team, url }) {
+  function makeCard({ label, points, clears, peak, rank, account, team, url, endless }) {
     const canvas = document.createElement("canvas");
     canvas.width = 840;
     canvas.height = 1280;
@@ -94,14 +94,14 @@ const showTeamReport = (() => {
       if (account?.title) line("✦  " + account.title + "  ✦", 402, 32, "#94510e");
       line(points + " 分", 540, 142, "#a55a0e");
       box(131, 650, 578, 22, "#d5eaf4", 11);
-      if (points) box(131, 650, 578 * points / TOTAL_APPLES, 22, "#1f88bc", 11);
+      if (points) box(131, 650, endless ? 578 : 578 * points / TOTAL_APPLES, 22, "#1f88bc", 11);
       const percent = Math.round(points / TOTAL_APPLES * 100);
-      line("清除率 " + percent + "%", 721, 34);
+      line(endless ? "无尽补数 · 累计消除" : "清除率 " + percent + "%", 721, 34);
       const stats = "消除 " + clears + " 次" + (peak != null ? "  ·  最高 " + peak + " 连击" : "");
       line(stats, 789, 37);
       box(110, 854, 620, 82, "#ffdf87", 41);
       line(rank || "你能超过我吗？", 895, 38, "#71440d");
-      lines.push(who, account?.title, points + " / " + TOTAL_APPLES + " 分 · 清除率 " + percent + "%", stats, rank, "你能超过我吗？");
+      lines.push(who, account?.title, endless ? points + " 分" : points + " / " + TOTAL_APPLES + " 分 · 清除率 " + percent + "%", stats, rank, "你能超过我吗？");
     }
     if (typeof qrcode === "function") {
       const qr = qrcode(0, "M");
@@ -160,7 +160,8 @@ const showTeamReport = (() => {
   };
   document.querySelector("#practice-share").onclick = () => preview({
     account: mode === "replay" ? dailyData.account : practiceRecords?.account, url: home,
-    label: mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习", points: score, clears: practiceClears, peak: maxCombo
+    endless: mode === "endless",
+    label: extraModes[mode]?.name || (mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习"), points: score, clears: practiceClears, peak: maxCombo
   });
   document.querySelector("#copy-report").onclick = async () => {
     try {

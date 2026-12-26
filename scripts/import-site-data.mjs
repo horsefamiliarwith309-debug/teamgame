@@ -27,6 +27,7 @@ try {
     const parameters = columns.map(() => '?').join(', ');
     const insert = db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${parameters})`);
     for (const row of snapshot[table]) {
+      if (table === 'daily_attempts' && row && !Object.hasOwn(row, 'replay')) row.replay = '[]';
       if (!row || columns.some(column => !Object.hasOwn(row, column))) {
         throw new Error(`Incomplete row in ${table}.`);
       }

@@ -6,7 +6,7 @@ function shift(day, offset) {
   return new Date(Date.parse(day) + offset * DAY).toISOString().slice(0, 10);
 }
 
-function monday(day) {
+export function monday(day) {
   return shift(day, -((new Date(day).getUTCDay() + 6) % 7));
 }
 

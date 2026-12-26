@@ -207,11 +207,13 @@ function updatePracticeBest() {
   const account = practiceRecords ? practiceRecords.account?.username ?? null : undefined;
   const message = practiceAccountMessage(account);
   practiceLoginEntry.hidden = account !== null;
-  lobbyPracticeAccount.textContent = recordsPracticeAccount.textContent = message;
-  lobbyBest.textContent = `今日最高 ${myTodayBest()} 分`;
+  recordsPracticeAccount.textContent = message;
+  lobbyPracticeAccount.textContent = account === null ? "游客 · 仅本机记录" : message;
+  updateTitleNotice(account);
+  lobbyBest.textContent = `今日 ${myTodayBest()} 分`;
   const top = practiceRecords?.day === practiceDay() ? practiceRecords.today.global : null;
   lobbyGlobal.hidden = !top;
-  lobbyGlobal.textContent = top ? `榜首 ${top.username} ${top.score} 分` : "";
+  lobbyGlobal.textContent = top ? `榜首 ${top.score} 分` : "";
 }
 
 const lobbyWeek = document.querySelector("#lobby-week");
@@ -353,6 +355,12 @@ function renderBoard() {
   }
   renderSelection();
   scoreElement.firstChild.nodeValue = String(score);
+  scoreElement.querySelector("small").hidden = mode === "endless";
+  if (extraModes[mode]) {
+    bestLabel.textContent = mode === "special" ? "本周最佳" : "本机最佳";
+    bestElement.textContent = mode === "special" ? weeklyGame.myRank?.score ?? "—" : Math.max(score, localModeBest(mode));
+    return;
+  }
   bestLabel.textContent = { practice: "今日最高", daily: "本轮榜首", replay: "正式得分" }[mode];
   bestElement.textContent = mode === "practice" ? Math.max(myTodayBest(), score)
     : mode === "replay" ? dailyData.attempt.score : dailyAttempt?.leaderScore ?? "—";
@@ -461,7 +469,7 @@ function prepareRound(delayMs) {
 }
 
 function isResult(state) {
-  return ["complete", "blocked", "timeup"].includes(state);
+  return ["complete", "blocked", "timeup", "steps"].includes(state);
 }
 
 function setStatus(nextStatus) {
@@ -476,7 +484,7 @@ function setStatus(nextStatus) {
   if (status === "ready" && nextStatus !== "playing") stopWhistle();
   status = nextStatus;
   clearTimeout(clockTimeout);
-  if (status === "playing") clockTimeout = setTimeout(tickRound, Math.min(250, remainingMs));
+  if (status === "playing" && Number.isFinite(remainingMs)) clockTimeout = setTimeout(tickRound, Math.min(250, remainingMs));
   else resetScoreLabel();
   lobby.hidden = status !== "intro";
   dailyPanel.hidden = status !== "daily-menu";
@@ -491,13 +499,15 @@ function setStatus(nextStatus) {
   overlayCopy.hidden = status !== "paused";
   const replay = mode === "replay";
   document.querySelector("#replay-back").hidden = !finished || !replay;
+  document.querySelector("#local-review").hidden = !finished || !localFrames.length;
   if (finished) {
     settings.open = false;
     overlay.hidden = false;
     overlayAction.textContent = replay ? "再挑战本图" : "再来一局";
     overlayTitle.textContent = status === "complete" ? "全部清除！"
       : status === "blocked" ? "已无可消除组合" : replay ? "同图再挑战" : "本局结算";
-    if (replay) finishReplay();
+    if (extraModes[mode]) finishExtra();
+    else if (replay) finishReplay();
     else finishPractice();
     details.scrollTop = 0;
   }
@@ -509,14 +519,14 @@ function setStatus(nextStatus) {
     renderSelection();
   }
   hintButton.disabled = !playing || mode !== "practice";
-  pauseButton.disabled = mode !== "practice" || (status !== "playing" && status !== "paused");
+  pauseButton.disabled = !canPause() || (status !== "playing" && status !== "paused");
   resetButton.disabled = mode === "daily";
   pauseButton.innerHTML = status === "paused" ? "<span aria-hidden=\"true\">▶</span> 继续" : "<span aria-hidden=\"true\">Ⅱ</span> 暂停";
   if (!finished) practiceSaveStatus.hidden = practiceSaveRetry.hidden = true;
   if (status === "paused") {
     overlay.hidden = false;
     overlayTitle.textContent = "游戏暂停";
-    overlayCopy.textContent = "倒计时已暂停，随时可以继续。";
+    overlayCopy.textContent = "随时可以继续。";
     overlayAction.textContent = "继续挑战";
   } else if (finished) {
     overlayTitle.focus({ preventScroll: true });
@@ -551,15 +561,26 @@ function sprintTone(seconds) {
 }
 
 function renderTimer() {
-  const durationMs = dailyAttempt?.durationMs || ROUND_MS;
+  const untimed = !Number.isFinite(remainingMs);
+  const info = document.querySelector("#mode-info");
+  info.hidden = !untimed;
+  timerElement.hidden = untimed;
+  if (untimed) {
+    info.textContent = mode === "special" ? "每周挑战 · 剩余 " + (weeklyGame.limit - practiceClears) + " 次消除" : "全清挑战 · 不限时 · 剩余 " + (TOTAL_APPLES - score) + " 格";
+    sprint.hidden = true;
+    delete timerElement.dataset.seconds;
+    return;
+  }
+  const durationMs = dailyAttempt?.durationMs || extraModes[mode]?.ms || ROUND_MS;
   const percentage = Math.min(100, remainingMs / durationMs * 100);
   timerBar.style.transform = `translateX(${percentage - 100}%)`;
   const seconds = Math.ceil(remainingMs / 1000);
   if (timerElement.dataset.seconds === String(seconds)) return;
   timerElement.dataset.seconds = seconds;
-  timerElement.classList.toggle("warning", seconds <= 30);
+  timerElement.classList.toggle("warning", seconds <= 30 && durationMs > 30000);
   timerElement.classList.toggle("urgent", seconds <= 10);
-  sprint.hidden = seconds > 10 || seconds === 0;
+  sprint.hidden = (seconds > 10 && !extraModes[mode]) || seconds === 0;
+  sprint.classList.toggle("calm", seconds > 10);
   sprint.textContent = seconds + "秒";
   if (status === "playing" && seconds <= 5) sprintTone(seconds);
   timerElement.setAttribute("aria-valuenow", String(Math.round(percentage)));
@@ -594,18 +615,25 @@ function finishReplay() {
 }
 
 function restartLocal() {
-  beginRound(mode === "replay");
+  beginRound(mode === "replay", extraModes[mode] ? mode : null);
 }
 
-function beginRound(replay = false) {
+function beginRound(replay = false, variant = null) {
   if (replay && (!dailyData?.replayBoard || dailyData.attempt?.status !== "finished")) return;
   prepareSound();
   if (mode === "daily" && !replay) history.replaceState(null, "", location.pathname);
   syncNotice();
-  mode = replay ? "replay" : "practice";
+  mode = variant || (replay ? "replay" : "practice");
+  localFrames = [];
   dailyAttempt = null;
   if (status === "playing" && practiceRun?.checkpoint) writeLocal(pendingPrefix + practiceRun.id, null);
-  if (replay) {
+  if (variant) {
+    practiceRun = null;
+    extraMoves = [];
+    if (variant === "special") game = { board: decodeCells(weeklyGame.board) };
+    else if (variant === "clean") game = cleanBoard ??= createSolvableBoard();
+    else game = createSolvableBoard();
+  } else if (replay) {
     practiceRun = null;
     game = { board: decodeCells(dailyData.replayBoard) };
   } else {
@@ -618,7 +646,8 @@ function beginRound(replay = false) {
   practiceClears = 0;
   combo = maxCombo = 0;
   lastClearAt = null;
-  remainingMs = ROUND_MS;
+  remainingMs = extraModes[mode]?.ms ?? ROUND_MS;
+  delete timerElement.dataset.seconds;
   deadline = Date.now() + remainingMs;
   drag = null;
   keyboardRange = null;
@@ -654,6 +683,7 @@ function applySelection(selection) {
     return;
   }
   const result = clearSelection(game.board, selection, inspected);
+  logSelection(inspected);
   if (!result.cleared) {
     setFeedback(`当前合计 ${inspected.sum}，凑成 10 即可消除。`);
     renderSelection();
@@ -668,11 +698,17 @@ function applySelection(selection) {
   practiceClears++;
   const rows = inspected.apples.map(apple => apple.row);
   const columns = inspected.apples.map(apple => apple.column);
-  practiceRun?.moves.push([Math.min(...rows), Math.max(...columns) + 1, Math.max(...rows) + 1, Math.min(...columns)]);
+  const move = [Math.min(...rows), Math.max(...columns) + 1, Math.max(...rows) + 1, Math.min(...columns)];
+  practiceRun?.moves.push(move);
+  if (mode === "special") extraMoves.push(move);
+  if (mode === "endless") refill(inspected.apples);
+  if (extraModes[mode]) renderTimer();
   if (practiceRun?.checkpoint) rememberResult(practiceRun, deadline);
   setFeedback(`消除 ${result.cleared} 个数字，得分 +${result.cleared}！`);
   renderBoard();
   celebrateClear();
+  if (mode === "endless") return;
+  if (mode === "special" && practiceClears >= weeklyGame.limit) return setStatus("steps");
   if (score === TOTAL_APPLES || !hasAvailableMove(game.board)) {
     remainingMs = Math.max(0, deadline - Date.now());
     renderTimer();
@@ -682,7 +718,7 @@ function applySelection(selection) {
 
 function resetScoreLabel() {
   clearTimeout(comboTimeout);
-  scoreLabel.textContent = mode === "replay" ? "同图练习" : "当前得分";
+  scoreLabel.textContent = extraModes[mode]?.name || (mode === "replay" ? "同图练习" : "当前得分");
   scoreLabel.style.removeProperty("color");
 }
 
@@ -729,8 +765,11 @@ function showHint() {
   } else setFeedback("目前没有可以消除的组合。");
 }
 
+function canPause() {
+  return mode === "practice" || Boolean(extraModes[mode]);
+}
 function togglePause() {
-  if (mode !== "practice") return;
+  if (!canPause()) return;
   if (status === "playing") {
     remainingMs = Math.max(0, deadline - Date.now());
     renderTimer();
@@ -906,6 +945,10 @@ function showPracticeSync(state, message, retry = false) {
 }
 
 function showPracticeSynced(data) {
+  if (data.today.personal === data.result.score) {
+    noticeAccount = null;
+    updateTitleNotice(data.account.username);
+  }
   const message = `同步成功 · ${data.account.username}`;
   const context = !data.today.myRank ? "本局成绩未上榜"
     : data.today.personal > data.result.score ? `今日榜保留 ${data.today.personal} 分`
@@ -983,9 +1026,11 @@ function saveGuestPractice(points) {
 function finishPractice() {
   const run = practiceRun;
   run.points = score;
+  const previous = run.account === null ? localHistoryBest : run.account ? practiceRecords?.history.personal : undefined;
+  if (previous != null && score > previous) celebrateBest(practiceSummary);
   renderSummary(practiceSummary, {
     score, clears: practiceClears, peak: maxCombo,
-    highlight: run.account === null && score > localTodayBest() ? "刷新今日纪录" : ""
+    highlight: previous != null && score > previous ? "✦ 刷新个人练习纪录" : previous != null && score > myTodayBest() ? "刷新今日纪录" : ""
   });
   renderPracticeRecords(practiceResultRecords);
   syncPracticeResult(run);
@@ -1073,12 +1118,14 @@ function rankEntry(entry, onPodium, daily = rankBoard === "today") {
     rankText("strong", "rank-score", daily ? `${entry.score} 分` : `${entry.count} 次`)
   );
   if (entry.title) row.querySelector(".rank-name").append(rankText("small", "rank-title-badge", entry.title));
+  attachPlayerCard(row, entry.nickname);
   if (onPodium) row.setAttribute("aria-label", `第 ${entry.rank} 名 ${entry.nickname}`);
   return row;
 }
 
 function renderRanks(error) {
   const daily = rankBoard === "today";
+  document.querySelector("#champion-review").hidden = !daily || !dailyData?.canWatch;
   const entries = (daily ? dailyData?.leaderboard : honors?.[rankBoard]) ?? [];
   const roundHeading = selectedPastRound() ? "往期排行" : "本轮排行";
   rankTitle.textContent = { today: roundHeading, crowns: "累计夺冠王", tails: "累计吊车尾", regulars: "累计出勤王" }[rankBoard];
@@ -1147,6 +1194,7 @@ function renderDailyPanel(data) {
   dailyStart.hidden = Boolean(past) || !account || Boolean(attempt);
   dailyResume.hidden = attempt?.status !== "playing" || roundId.length === 10;
   dailySummary.hidden = attempt?.status !== "finished";
+  document.querySelector("#my-review").hidden = !data.canReview && !dailyErrors(attempt).length;
   document.querySelector("#replay-start").hidden = !data.replayBoard;
   const goal = document.querySelector("#daily-goal");
   goal.hidden = dailyStart.hidden || !data.goal;
@@ -1229,6 +1277,7 @@ async function openDaily({ roundId, syncError, resume } = {}) {
       return;
     }
     renderDailyPanel(data);
+    if (!dailySummary.hidden && !selectedPastRound()) highlightDaily(data);
     if (syncError) {
       dailyStatus.textContent = syncError;
     } else if (saved) {
@@ -1559,9 +1608,9 @@ function showPasswordChange(active) {
   changePasswordFields.hidden = !active;
   newPassword.required = confirmPassword.required = active;
   newPassword.value = confirmPassword.value = "";
-  const action = practiceLoginDialog.open ? "开始练习" : "登录";
+  const action = practiceLoginDialog.open ? (loginForWeekly ? "参加每周挑战" : "开始练习") : "登录";
   accountSubmit.textContent = active ? "设置新密码并" + action
-    : registering ? "注册并" + action : practiceLoginDialog.open ? "登录并开始练习" : "登录";
+    : registering ? "注册并" + action : practiceLoginDialog.open ? "登录并" + action : "登录";
 }
 
 function showRegistration(active) {
@@ -1573,8 +1622,11 @@ function showRegistration(active) {
   accountToggle.textContent = registering ? "返回登录" : "注册账号";
 }
 
-function openPracticeLogin() {
+let loginForWeekly = false;
+function openPracticeLogin(weekly = false) {
   if (accountSubmit.disabled || practiceLoginDialog.open) return;
+  loginForWeekly = weekly === true;
+  document.querySelector("#practice-login-title").textContent = loginForWeekly ? "登录参加每周挑战" : "登录后开始练习";
   practiceLoginStatus.textContent = "";
   practiceLoginBody.append(accountForm);
   accountForm.hidden = false;
@@ -1633,7 +1685,8 @@ accountForm.addEventListener("submit", async (event) => {
     if (!isCurrent()) return;
     if (fromPractice) {
       practiceLoginDialog.close();
-      beginRound();
+      if (loginForWeekly) openSpecial();
+      else beginRound();
     } else {
       openDaily({ roundId: selectedPastRound() });
     }
@@ -1853,7 +1906,7 @@ document.addEventListener("click", () => {
 }, { once: true });
 
 function tickRound() {
-  if (status !== "playing") return;
+  if (status !== "playing" || !Number.isFinite(remainingMs)) return;
   clearTimeout(clockTimeout);
   remainingMs = Math.max(0, deadline - Date.now());
   if (mode === "practice" && remainingMs > 0 && remainingMs <= 5000 && practiceRun?.id && !practiceRun.checkpoint) {
