@@ -177,18 +177,20 @@ const showTeamReport = (() => {
       reader.readAsDataURL(blob);
     }, "image/png");
   }
+  const anonymous = { username: "匿名玩家", avatar: "🎭" };
   const home = location.origin + location.pathname;
   document.querySelector("#daily-share").onclick = () => {
     const { attempt, myRank } = dailyData;
     preview({
-      account: dailyData.account, url: home + "?daily=1&round=" + encodeURIComponent(attempt.roundId),
+      account: attempt.anonymous ? anonymous : dailyData.account, url: home + "?daily=1&round=" + encodeURIComponent(attempt.roundId),
       label: roundLabel(attempt.roundId, attempt.roundId.length === 10), points: attempt.score,
       clears: attempt.revision, peak: attempt.maxCombo || (attempt.revision ? null : 0),
       rank: myRank ? `${selectedPastRound() ? "本场" : "暂列"}第 ${myRank.rank} 名` : ""
     });
   };
   document.querySelector("#practice-share").onclick = () => preview({
-    account: mode === "replay" ? dailyData.account : practiceRecords?.account, url: home,
+    account: isAnonymousReplay() ? anonymous : mode === "replay" ? dailyData.account : practiceRecords?.account,
+    url: home,
     endless: mode === "endless",
     label: extraModes[mode]?.name || (mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习"), points: score, clears: practiceClears, peak: maxCombo
   });

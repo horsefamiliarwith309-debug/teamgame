@@ -20,6 +20,7 @@ const profileSql = await readFile(new URL('../drizzle/0006_player_profiles.sql',
 const extraSql = await readFile(new URL('../drizzle/0007_replays_special.sql', import.meta.url), 'utf8');
 const performanceSql = await readFile(new URL('../drizzle/0008_daily_performance.sql', import.meta.url), 'utf8');
 const optimaSql = await readFile(new URL('../drizzle/0009_special_optima.sql', import.meta.url), 'utf8');
+const anonymousSql = await readFile(new URL('../drizzle/0010_daily_anonymous.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -35,6 +36,7 @@ function database() {
   sqlite.exec(extraSql);
   sqlite.exec(performanceSql);
   sqlite.exec(optimaSql);
+  sqlite.exec(anonymousSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -910,4 +912,86 @@ test('weekly optimum is public but its verified steps stay private until Beijing
   assert.deepEqual(await film.json(), { week, board: ready.board, score: 50, moves });
   assert.equal((await (await api('?week=' + week)).json()).board, null);
   assert.equal((await api('/replay?week=2026-12-14')).status, 404);
+});
+
+test('anonymous daily entries keep ownership, mask all public views and lock the choice per round', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = dailyTime;
+  t.mock.method(Date, 'now', () => now);
+  const alice = await account(env, '隐身选手', '🐼');
+  const bob = await account(env, '普通选手');
+  const id = env.sqlite.prepare("SELECT id FROM accounts WHERE username='隐身选手'").get().id;
+  env.sqlite.prepare("UPDATE player_profiles SET title='隐藏称号' WHERE user_id=?").run(id);
+  const api = (path, session, body) => dailyApi(request('/api/daily' + path, session, body), env);
+  const read = (path, session, body) => api(path, session, body).then(async response => {
+    assert.equal(response.status, 200, path);
+    return response.json();
+  });
+  const privateView = data => {
+    const text = JSON.stringify(data);
+    assert.doesNotMatch(text, /隐身选手|新昵称|🐼|隐藏称号|user_id/);
+    assert.ok(!text.includes(id));
+  };
+  const { roundId, nextAt } = dailyWindow(now);
+  assert.equal((await api('/start', alice, { roundId, anonymous: 'true' })).status, 400);
+  assert.equal((await api('/start', alice, { roundId, username: '普通选手' })).status, 409);
+  const { attempt } = await read('/start', alice, { roundId, anonymous: true });
+  assert.equal(attempt.anonymous, true);
+  assert.deepEqual((await read('/start', alice, { roundId, anonymous: false })).attempt, attempt);
+  const other = (await read('/start', bob, { roundId })).attempt;
+  assert.equal(other.anonymous, false);
+  const { findAvailableMove, clearSelection } = globalThis.FruitBoxEngine;
+  const cells = decodeBoard(attempt.board);
+  const first = findAvailableMove(cells);
+  const second = findAvailableMove(clearSelection(cells, first).board);
+  now = attempt.startedAt + 500;
+  const saved = await read('/move', alice, { roundId, revision: 0, selections: [first, second], anonymous: false });
+  assert.equal(saved.attempt.anonymous, true);
+  await read('/move', bob, { roundId, revision: 0, selection: first });
+  now = attempt.startedAt + 90000;
+  const mine = await read('', alice);
+  assert.equal(mine.myRank.isMe, 1);
+  assert.equal(mine.myRank.rank, 1);
+  assert.equal(mine.attempt.score, saved.attempt.score);
+  assert.equal((await read('/personal', alice)).daily.recent[0].anonymous, true);
+  assert.equal((await read('/weekly', alice)).mine.score, mine.attempt.score);
+  for (const view of [await read('', bob), await read('/ranks?round=' + roundId), await read('/weekly')]) {
+    privateView(view);
+    const top = view.leaderboard[0];
+    assert.equal(top.nickname, '匿名玩家');
+    assert.equal(top.avatar, '🎭');
+    assert.equal(top.title, null);
+    assert.equal(top.anonymous, true);
+    assert.equal(top.isMe, 0);
+    assert.equal(view.leaderboard[1].nickname, '普通选手');
+  }
+  assert.equal((await read('/weekly')).report.awards.peak.nickname, '匿名玩家');
+  assert.deepEqual((await read('/opponents?q=隐身选手', bob)).opponents, []);
+  assert.equal((await api('/profile?name=隐身选手', bob)).status, 404);
+  assert.equal((await read('/profile?name=普通选手', alice)).versus.total, 0);
+  now = nextAt;
+  const honors = await read('/honors');
+  privateView(honors);
+  assert.equal(honors.crowns.length, 0);
+  assert.equal(honors.tails[0].nickname, '普通选手');
+  assert.equal(honors.regulars.length, 1);
+  assert.equal((await read('/personal', alice)).daily.wins, 1);
+  assert.equal((await read('/playback?view=champion&round=' + roundId)).name, '匿名玩家');
+  assert.deepEqual((await read('/opponents?target=隐身选手', bob)).opponents, []);
+  const afternoon = (await read('/start', alice, { roundId: dailyWindow(now).roundId })).attempt;
+  assert.equal(afternoon.anonymous, false);
+  now = afternoon.startedAt + 100;
+  await read('/move', alice, { roundId: afternoon.roundId, revision: 0, selection: findAvailableMove(decodeBoard(afternoon.board)) });
+  now += 90000;
+  assert.equal((await read('')).leaderboard[0].nickname, '隐身选手');
+  assert.equal((await read('/profile?name=隐身选手', bob)).rounds, 1);
+  privateView(await read('/weekly'));
+  env.sqlite.exec("INSERT INTO game_admins SELECT id FROM accounts WHERE username='普通选手'");
+  const edit = { action: 'profile', id, username: '新昵称', avatar: '🐻' };
+  assert.equal((await adminApi(request('/api/admin/update', bob, edit), env)).status, 200);
+  assert.equal((await read('')).leaderboard[0].nickname, '新昵称');
+  privateView(await read('?round=' + roundId));
+  privateView(await read('/weekly'));
+  assert.equal(env.sqlite.prepare('SELECT nickname FROM daily_attempts WHERE day=? AND user_id=?').get(roundId, id).nickname, '匿名玩家');
 });

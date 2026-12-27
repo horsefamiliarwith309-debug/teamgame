@@ -518,6 +518,11 @@ a { color: inherit; }
   font-size: 13px;
 }
 #lobby-week span { color: #90500a; font-weight: 750; font-size: 12px; }
+#daily-privacy { margin: -3px 0 6px; }
+#daily-privacy label { display: flex; align-items: center; gap: 8px; min-height: 42px; font-size: 15px; cursor: pointer; }
+#daily-anonymous { width: 19px; height: 19px; min-height: 0; margin: 0; accent-color: #17638e; }
+#daily-privacy small { margin-left: auto; color: #466780; font-weight: 500; }
+#privacy-note { margin: 0 0 10px; font-size: 13px; color: #245675; line-height: 1.5; text-align: left; }
 #daily-goal { margin: 0 0 10px; font-size: 14px; font-weight: bold; text-align: center; color: #135f88; }
 #replay-start { margin-top: 10px; }
 .daily-summary:has(#replay-start:not([hidden])) .summary-actions { margin-top: 5px; justify-content: space-around; }

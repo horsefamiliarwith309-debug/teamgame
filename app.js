@@ -81,6 +81,7 @@ const avatarInput = document.querySelector("#avatar");
 const accountSubmit = document.querySelector("#account-submit");
 const accountToggle = document.querySelector("#account-toggle");
 const accountLogout = document.querySelector("#account-logout");
+const dailyAnonymous = document.querySelector("#daily-anonymous");
 const dailyStart = document.querySelector("#daily-start");
 const dailyResume = document.querySelector("#daily-resume");
 const dailyRefresh = document.querySelector("#daily-refresh");
@@ -1095,7 +1096,7 @@ function rankEntry(entry, onPodium, daily = rankBoard === "today") {
     rankText("strong", "rank-score", daily ? `${entry.score} 分` : `${entry.count} 次`)
   );
   if (entry.title) row.querySelector(".rank-name").append(rankText("small", "rank-title-badge", entry.title));
-  attachPlayerCard(row, entry.nickname);
+  if (!entry.anonymous) attachPlayerCard(row, entry.nickname);
   if (onPodium) row.setAttribute("aria-label", `第 ${entry.rank} 名 ${entry.nickname}`);
   return row;
 }
@@ -1154,6 +1155,18 @@ function roundLabel(roundId, reset) {
   return `${day} · ${name}`;
 }
 
+function renderDailyPrivacy() {
+  document.querySelector("#privacy-note").hidden = !dailyAnonymous.checked;
+  dailyStart.textContent = dailyAnonymous.checked ? "匿名开始本轮挑战" : "开始本轮挑战";
+}
+
+dailyAnonymous.addEventListener("change", () => {
+  if (!dailyData?.account || dailyStart.hidden) return;
+  const stored = writeLocal("daily-anonymous:" + dailyData.account.username, dailyAnonymous.checked ? "1" : null);
+  document.querySelector("#daily-privacy small").textContent = stored ? "本机记住选择" : "本机无法保存选择";
+  renderDailyPrivacy();
+});
+
 function renderDailyPanel(data) {
   const { day, account, attempt, myRank, roundId, currentRoundId, pastRounds } = data;
   const past = pastRounds.find(round => round.roundId === roundId);
@@ -1171,6 +1184,11 @@ function renderDailyPanel(data) {
   managePlayers.hidden = !account?.isAdmin;
   accountLogout.hidden = !account;
   dailyStart.hidden = Boolean(past) || !account || Boolean(attempt);
+  document.querySelector("#daily-privacy").hidden = dailyStart.hidden;
+  if (!dailyStart.hidden) {
+    dailyAnonymous.checked = readLocal("daily-anonymous:" + account.username) === "1";
+    renderDailyPrivacy();
+  }
   dailyResume.hidden = attempt?.status !== "playing" || roundId.length === 10;
   dailySummary.hidden = attempt?.status !== "finished";
   document.querySelector("#my-review").hidden = !data.canReview && !dailyErrors(attempt).length;
@@ -1207,6 +1225,7 @@ function renderDailyPanel(data) {
   } else {
     dailyStatus.textContent = "上午场 00:00 · 下午场 12:00（北京时间）";
   }
+  if (attempt?.anonymous) dailyStatus.textContent = "匿名参赛 · " + dailyStatus.textContent;
   renderRanks();
   updateDailyCountdown();
 }
@@ -1730,13 +1749,20 @@ dailyStart.addEventListener("click", async () => {
   if (!dailyData || dailyStart.disabled) return;
   prepareSound();
   const requestId = ++panelRequest;
-  dailyStart.disabled = true;
+  dailyAnonymous.disabled = dailyStart.disabled = true;
   try {
-    const { attempt } = await apiRequest("/api/daily/start", { roundId: dailyData.roundId });
-    if (requestId === panelRequest) playDaily(attempt);
+    const { attempt } = await apiRequest("/api/daily/start", {
+      roundId: dailyData.roundId, anonymous: dailyAnonymous.checked, username: dailyData.account.username
+    });
+    if (requestId !== panelRequest) return;
+    if (Boolean(attempt.anonymous) !== dailyAnonymous.checked) {
+      await openDaily();
+      return;
+    }
+    playDaily(attempt);
   } catch (error) {
     if (requestId === panelRequest) dailyStatus.textContent = error.name === "AbortError" ? "连接超时，请刷新查看本局。" : error.message;
-  } finally { dailyStart.disabled = false; }
+  } finally { dailyAnonymous.disabled = dailyStart.disabled = false; }
 });
 document.querySelector("#daily-back").addEventListener("click", goHome);
 const adminPanel = document.querySelector("#admin-panel");

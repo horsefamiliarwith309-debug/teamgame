@@ -105,7 +105,7 @@
             if (practiceRecords?.account) practiceRecords.account.title = result.title;
             if (dailyData?.account) {
               dailyData.account.title = result.title;
-              for (const entry of dailyData.leaderboard) if (entry.isMe) entry.title = result.title;
+              for (const entry of dailyData.leaderboard) if (entry.isMe && !entry.anonymous) entry.title = result.title;
               honors = honorsRequest = null;
               if (status === "daily-menu") showRank(rankBoard);
             }
@@ -152,7 +152,7 @@
       panel.append(rankText("h3", "", challenge ? "最近挑战" : "练习日最佳"));
       for (const row of data.recent) {
         const line = rankText("div", "record-line", "");
-        line.append(rankText("span", "", challenge ? roundLabel(row.roundId, row.roundId.length === 10) : row.day));
+        line.append(rankText("span", "", challenge ? roundLabel(row.roundId, row.roundId.length === 10) + (row.anonymous ? " · 匿名" : "") : row.day));
         if (challenge) line.append(rankText("small", "", row.combo ? row.combo + " 连击" : "—"));
         line.append(rankText("strong", "", row.score + " 分"));
         panel.append(line);

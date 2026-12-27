@@ -1,3 +1,5 @@
+import { anonymousPlayer } from './identity.mjs';
+
 // One cache per single-writer SQLite database. Other database bindings bypass
 // it because writes from another instance cannot invalidate local entries.
 export function createRankCache(sqlite) {
@@ -51,8 +53,8 @@ export function cached(db, key, now, ttl, load) {
 // Shared rows stay on the server. Project only the requested page and the
 // caller's own row, which may be outside that list.
 export function personalize(rows, account, limit = 50, offset = 0) {
-  function visible({ user_id, ...row }) {
-    return { ...row, isMe: Number(user_id === account?.id) };
+  function visible({ user_id, anonymous, ...row }) {
+    return { ...row, ...(anonymous && anonymousPlayer), isMe: Number(user_id === account?.id) };
   }
   const mine = account && rows.find(row => row.user_id === account.id);
   return { leaderboard: rows.slice(offset, offset + limit).map(visible), myRank: mine ? visible(mine) : null };

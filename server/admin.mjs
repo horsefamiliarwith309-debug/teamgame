@@ -69,7 +69,7 @@ export async function adminApi(request, env) {
     changes.push(
       db.prepare('UPDATE accounts SET username = ?, normalized_name = ?, avatar = ? WHERE id = ?')
         .bind(username, normalized, body.avatar, id),
-      db.prepare('UPDATE daily_attempts SET nickname = ?, avatar = ? WHERE user_id = ?')
+      db.prepare('UPDATE daily_attempts SET nickname = ?, avatar = ? WHERE user_id = ? AND anonymous = 0')
         .bind(username, body.avatar, id)
     );
   } else if (typeof exclude === 'boolean' && action === 'player') {

@@ -1,8 +1,11 @@
 // Local training always starts with a snapshot, never a ranked session.
 let trainingStart;
-function trainFrom(board) {
+function isAnonymousReplay() {
+  return (mode === "replay" && dailyData?.attempt?.anonymous) || (mode === "training" && trainingStart?.anonymous);
+}
+function trainFrom(board, anonymous = false) {
   extraDialog.close();
-  trainingStart = { board, points: Array.from(board).filter(n => n === "0").length };
+  trainingStart = { board, anonymous, points: Array.from(board).filter(n => n === "0").length };
   beginRound(false, "training");
 }
 document.querySelector("#practice-repeat").onclick = () => {

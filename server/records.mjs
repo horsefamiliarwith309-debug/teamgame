@@ -1,3 +1,4 @@
+import { publicIdentity } from './identity.mjs';
 import { cached } from './rank-cache.mjs';
 
 // Round keys begin with the Beijing calendar date, including legacy archives.
@@ -39,24 +40,25 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
   const end = shift(week, 7);
   const { results: rows } = await cached(db, 'daily:week:' + week, now, 30000, async () => db.prepare(`
     WITH days AS (
-      SELECT user_id, substr(day,1,10) AS date, MAX(score) AS best
+      SELECT user_id, substr(day,1,10) AS date, MAX(score) AS best, MAX(anonymous) AS hidden
       FROM daily_attempts WHERE day >= ? AND day < ? AND score > 0 AND excluded = 0
         AND (finished_at IS NOT NULL OR expires_at <= ?)
       GROUP BY user_id, substr(day,1,10)
     ), picks AS (
-      SELECT *, ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY best DESC, date) AS pick FROM days
+      SELECT *, MAX(hidden) OVER (PARTITION BY user_id) AS private_week,
+        ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY best DESC, date) AS pick FROM days
     ), totals AS (
-      SELECT user_id, SUM(best) AS score, COUNT(*) AS days, MAX(best) AS peak,
+      SELECT user_id, MAX(private_week) AS anonymous, SUM(best) AS score, COUNT(*) AS days, MAX(best) AS peak,
         GROUP_CONCAT(date || '=' || best) AS breakdown
       FROM picks WHERE pick <= 5 GROUP BY user_id
     ), ranked AS (
-      SELECT username AS nickname, avatar, user_id, score, days, peak, breakdown,
+      SELECT username AS nickname, avatar, anonymous, user_id, score, days, peak, breakdown,
         RANK() OVER (ORDER BY score DESC, peak DESC) AS rank, COUNT(*) OVER () AS total,
         ROW_NUMBER() OVER (ORDER BY score DESC, peak DESC, user_id) AS place
       FROM totals JOIN accounts ON accounts.id = user_id WHERE unranked = 0
     )
     SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
-      nickname, avatar, score, days, rank, total, user_id, peak, breakdown
+      nickname, avatar, anonymous, score, days, rank, total, user_id, peak, breakdown
     FROM ranked ORDER BY place
   `).bind(week, end, now).all());
   const mine = account && rows.find(row => row.user_id === account.id);
@@ -73,8 +75,9 @@ export async function weekly(db, account, today, now, requested, summaryOnly = f
   return {
     ...(!summaryOnly && !offset && { report: await cached(db, 'daily:report:' + week, now, 60000, () => weeklyReport(db, week, end, now)) }),
     week, weeks, settled: week !== current && !active, total: rows[0]?.total ?? 0,
-    leaderboard: rows.slice(offset, offset + (summaryOnly ? 1 : 50)).map(({ nickname, avatar, title, score, days, rank, user_id }) =>
-      ({ nickname, avatar, title, score, days, rank, isMe: Number(account?.id === user_id) })),
+    leaderboard: rows.slice(offset, offset + (summaryOnly ? 1 : 50)).map(row => ({
+      ...publicIdentity(row), score: row.score, days: row.days, rank: row.rank, isMe: Number(account?.id === row.user_id)
+    })),
     mine: mine ? { rank: mine.rank, score: mine.score, picks, goal } : null
   };
 }
@@ -117,7 +120,7 @@ export async function personal(db, account, window, now) {
       )
   `).bind(account.id, window.roundId, now).first();
   const recent = await db.prepare(`
-    SELECT day AS roundId, score, max_combo AS combo FROM daily_attempts
+    SELECT day AS roundId, score, max_combo AS combo, anonymous FROM daily_attempts
     WHERE user_id = ? AND excluded = 0 AND (finished_at IS NOT NULL OR expires_at <= ?)
     ORDER BY day DESC LIMIT 16
   `).bind(account.id, now).all();
@@ -131,7 +134,7 @@ export async function personal(db, account, window, now) {
   return {
     today, account: { username: account.username, avatar: account.avatar, title: account.title },
     achievements: achievements(summary, wins.count, streak?.days ?? 0, practice),
-    daily: { ...summary, wins: wins.count, recent: recent.results },
+    daily: { ...summary, wins: wins.count, recent: recent.results.map(({ anonymous, ...row }) => anonymous ? { ...row, anonymous: true } : row) },
     practice: { ...practice, recent: records.results }
   };
 }
@@ -158,7 +161,7 @@ function achievements(daily, wins, streak, practice) {
 async function weeklyReport(db, start, end, now) {
   // Count every eligible round for the team, even days outside a player's best five.
   const { results } = await db.prepare(`
-    SELECT user_id, username, accounts.avatar, substr(day,1,10) AS date, MAX(score) AS best,
+    SELECT user_id, username, accounts.avatar, MAX(anonymous) AS anonymous, substr(day,1,10) AS date, MAX(score) AS best,
       MAX(max_combo) AS combo, COUNT(*) AS rounds, SUM(score) AS points
     FROM daily_attempts JOIN accounts ON accounts.id = user_id
     WHERE day >= ? AND day < ? AND excluded = 0 AND unranked = 0 AND score > 0
@@ -167,9 +170,10 @@ async function weeklyReport(db, start, end, now) {
   `).bind(start, end, now).all();
   const players = new Map();
   let rounds = 0, points = 0;
-  for (const { user_id, username, avatar, best, combo, ...day } of results) {
-    if (!players.has(user_id)) players.set(user_id, { username, avatar, scores: [], combo: 0 });
+  for (const { user_id, username, avatar, anonymous, best, combo, ...day } of results) {
+    if (!players.has(user_id)) players.set(user_id, { nickname: username, avatar, scores: [], combo: 0 });
     const player = players.get(user_id);
+    if (anonymous) player.anonymous = true;
     player.scores.push(best);
     player.combo = Math.max(player.combo, combo);
     rounds += day.rounds;
@@ -179,7 +183,7 @@ async function weeklyReport(db, start, end, now) {
   function award(key, value, player, lowest = false) {
     const prev = awards[key];
     if (!prev || (lowest ? value < prev.value : value > prev.value)) {
-      awards[key] = { nickname: player.username, avatar: player.avatar, value, tied: 1 };
+      awards[key] = { ...publicIdentity(player), value, tied: 1 };
     } else if (value === prev.value) prev.tied++;
   }
   for (const player of players.values()) {

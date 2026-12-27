@@ -9,6 +9,9 @@
     { "idx": 4, "version": "6", "when": 1798083840003, "tag": "0004_daily_combo", "breakpoints": true },
     { "idx": 5, "version": "6", "when": 1798083840004, "tag": "0005_reset_password", "breakpoints": true },
     { "idx": 6, "version": "6", "when": 1798083840005, "tag": "0006_player_profiles", "breakpoints": true },
-    { "idx": 7, "version": "6", "when": 1798083840006, "tag": "0007_replays_special", "breakpoints": true }
+    { "idx": 7, "version": "6", "when": 1798083840006, "tag": "0007_replays_special", "breakpoints": true },
+    { "idx": 8, "version": "6", "when": 1798083840007, "tag": "0008_daily_performance", "breakpoints": true },
+    { "idx": 9, "version": "6", "when": 1798083840008, "tag": "0009_special_optima", "breakpoints": true },
+    { "idx": 10, "version": "6", "when": 1798083840009, "tag": "0010_daily_anonymous", "breakpoints": true }
   ]
 }

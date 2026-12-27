@@ -329,7 +329,7 @@ function logSelection(inspected) {
   }
 }
 
-function showFilm(frames, label, finalScore, specialWeek = null) {
+function showFilm(frames, label, finalScore, specialWeek = null, anonymous = false) {
   panel(label);
   if (!frames.length) return extraBody.append(caption("本局没有可回看的操作。"));
   const board = rankText("div", "film-grid", "");
@@ -370,7 +370,7 @@ function showFilm(frames, label, finalScore, specialWeek = null) {
   const misses = frames.flatMap((f, i) => f.sum !== 10 ? [i] : []);
   const jump = action("下个失误", () => seek(misses.find(i => i > index) ?? misses[0]), "text-button");
   jump.hidden = !misses.length;
-  const train = action("从这一步重玩", () => { stop(); trainFrom(frames[index].board); });
+  const train = action("从这一步重玩", () => { stop(); trainFrom(frames[index].board, anonymous); });
   controls.append(prev, play, next);
   const tools = rankText("div", "film-tools", "");
   const back = action("返回本期排行", () => openSpecial(specialWeek), "text-button");
@@ -446,19 +446,19 @@ async function reviewDaily(champion) {
   const id = panel(title);
   extraBody.append(caption("正在读取本场录像…"));
   const errors = champion ? [] : dailyErrors(data.attempt);
-  if (!champion && !data.canReview) return showFilm(errors, title, data.attempt.score);
+  if (!champion && !data.canReview) return showFilm(errors, title, data.attempt.score, null, data.attempt.anonymous);
   try {
     const film = await apiRequest("/api/daily/playback?round=" + encodeURIComponent(data.roundId) + (champion ? "&view=champion" : ""));
     if (id !== extraRequest) return;
     const frames = filmFrames(film, errors);
-    showFilm(frames, champion ? "冠军 · " + film.name : title, points);
+    showFilm(frames, champion ? "冠军 · " + film.name : title, film.score, null, data.attempt?.anonymous);
   } catch (error) {
     if (id === extraRequest) extraBody.replaceChildren(caption(error.status ? error.message : "录像暂时不可用，请稍后再试。"));
   }
 }
 document.querySelector("#my-review").onclick = () => reviewDaily(false);
 document.querySelector("#champion-review").onclick = () => reviewDaily(true);
-document.querySelector("#local-review").onclick = () => showFilm(localFrames, "本局复盘", score);
+document.querySelector("#local-review").onclick = () => showFilm(localFrames, "本局复盘", score, null, isAnonymousReplay());
 
 const learn = document.querySelector("#learn");
 learn.onclick = () => {

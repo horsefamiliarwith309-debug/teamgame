@@ -1,3 +1,4 @@
+import { publicIdentity } from './identity.mjs';
 import { moveLimit as limit, scoreSpecial } from './special.mjs';
 import { monday } from './records.mjs';
 import { cached, personalize } from './rank-cache.mjs';
@@ -60,14 +61,14 @@ export async function playback(db, account, window, now, params) {
     SELECT 1 FROM daily_attempts WHERE day=? AND finished_at IS NULL AND expires_at>? LIMIT 1
   `).bind(round, now).first())) return json({ error: '换场且全部对局结束后开放。' }, 403);
   const row = await db.prepare(`
-    SELECT nickname, score, replay, revision, b.board FROM daily_attempts d
+    SELECT anonymous, nickname, score, replay, revision, b.board FROM daily_attempts d
     JOIN daily_boards b ON d.day=b.day JOIN accounts a ON a.id=d.user_id
     WHERE d.day=? AND (finished_at IS NOT NULL OR expires_at<=?) AND score>0
       AND ${champion ? 'd.excluded=0 AND a.unranked=0' : 'd.user_id=?'}
     ORDER BY score DESC, COALESCE(last_score_at,expires_at)-started_at, started_at, user_id LIMIT 1
   `).bind(round, now, ...(champion ? [] : [account.id])).first();
   if (!row || !row.revision || JSON.parse(row.replay).length !== row.revision) return missing();
-  return json({ name: row.nickname, board: row.board, moves: JSON.parse(row.replay), score: row.score });
+  return json({ name: publicIdentity(row).nickname, board: row.board, moves: JSON.parse(row.replay), score: row.score });
 }
 
 export async function profile(db, account, window, now, name) {
@@ -79,7 +80,7 @@ export async function profile(db, account, window, now, name) {
   if (!user) return missing();
   const stats = await db.prepare(`
     SELECT COUNT(*) AS rounds, MAX(score) AS best, MAX(max_combo) AS combo, ROUND(AVG(score),1) AS average
-    FROM daily_attempts WHERE user_id=? AND excluded=0 AND (finished_at IS NOT NULL OR expires_at<=?)
+    FROM daily_attempts WHERE user_id=? AND excluded=0 AND anonymous=0 AND (finished_at IS NOT NULL OR expires_at<=?)
   `).bind(user.id, now).first();
   const practice = await db.prepare('SELECT MAX(score) AS best FROM practice_records WHERE user_id=? AND excluded=0').bind(user.id).first();
   const weekly = await db.prepare('SELECT MAX(score) AS best FROM special_scores WHERE week=? AND user_id=?').bind(monday(window.day), user.id).first();
@@ -89,6 +90,7 @@ export async function profile(db, account, window, now, name) {
       COUNT(CASE WHEN me.score<them.score THEN 1 END) AS losses
     FROM daily_attempts me JOIN daily_attempts them ON me.day=them.day
     WHERE me.user_id=? AND them.user_id=? AND me.excluded=0 AND them.excluded=0
+      AND me.anonymous=0 AND them.anonymous=0
       AND (me.finished_at IS NOT NULL OR me.expires_at<=?) AND (them.finished_at IS NOT NULL OR them.expires_at<=?)
   `).bind(account.id, user.id, now, now).first() : null;
   return json({ username: user.username, avatar: user.avatar, title: user.title, ...stats,

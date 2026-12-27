@@ -1,3 +1,4 @@
+import { anonymousPlayer, publicIdentity } from './identity.mjs';
 import { specialFilm } from './special.mjs';
 import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
@@ -50,8 +51,8 @@ function attemptView(attempt, now) {
     roundId: attempt.day,
     blocked: attempt.finished_at !== null && attempt.finished_at < attempt.expires_at && attempt.score < BOARD_SIZE,
     status: finished ? 'finished' : 'playing',
-    nickname: attempt.nickname,
-    avatar: attempt.avatar,
+    ...publicIdentity(attempt),
+    anonymous: Boolean(attempt.anonymous),
     score: attempt.score,
     revision: attempt.revision,
     combo: attempt.combo,
@@ -82,13 +83,13 @@ async function getDayBoard(db, day) {
 function roundRanks(db, roundId, now, historical = false) {
   return cached(db, 'daily:round:' + roundId, now, historical ? 300000 : 15000, async () => db.prepare(`
       WITH results AS (
-        SELECT user_id, nickname, avatar, score, started_at,
+        SELECT user_id, anonymous, nickname, avatar, score, started_at,
           COALESCE(last_score_at, expires_at) - started_at AS elapsedMs
         FROM daily_attempts WHERE day = ? AND excluded = 0
           AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
           AND (finished_at IS NOT NULL OR expires_at <= ?)
       ), ranked AS (
-        SELECT nickname, avatar, score, elapsedMs, user_id,
+        SELECT anonymous, nickname, avatar, score, elapsedMs, user_id,
           ROW_NUMBER() OVER (ORDER BY ${RANK_ORDER}) AS rank,
           COUNT(*) OVER () AS total,
           LAG(score) OVER (ORDER BY ${RANK_ORDER}) AS aheadScore,
@@ -96,7 +97,7 @@ function roundRanks(db, roundId, now, historical = false) {
         FROM results
       )
       SELECT (SELECT title FROM player_profiles WHERE user_id = ranked.user_id) AS title,
-        nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id
+        anonymous, nickname, avatar, score, elapsedMs, rank, total, aheadScore, aheadMs, user_id
       FROM ranked ORDER BY rank
     `).bind(roundId, now).all());
 }
@@ -123,7 +124,8 @@ async function dailyOpponents(db, account, roundId, ranks, now, best, query = ''
   const needle = query.trim().toLowerCase().slice(0, 32);
   const target = best ?? 0;
   const selected = new Map();
-  const current = new Map(ranks.map(row => [row.user_id, row]));
+  const visible = ranks.filter(row => !row.anonymous);
+  const current = new Map(visible.map(row => [row.user_id, row]));
   const add = row => {
     const live = current.get(row.user_id);
     const name = live?.nickname ?? row.name;
@@ -132,14 +134,14 @@ async function dailyOpponents(db, account, roundId, ranks, now, best, query = ''
     }
   };
   const byDistance = (a, b) => Math.abs(a.score - target) - Math.abs(b.score - target);
-  const nearby = ranks.filter(r => r.user_id !== account.id && r.nickname.toLowerCase().includes(needle)).sort(byDistance);
+  const nearby = visible.filter(r => r.user_id !== account.id && r.nickname.toLowerCase().includes(needle)).sort(byDistance);
   const { results } = await db.prepare(`
     WITH recent AS (
       SELECT day FROM daily_attempts WHERE user_id=? AND excluded=0 AND day<?
       ORDER BY day DESC LIMIT 4
     ), candidates AS (
       SELECT user_id FROM daily_attempts WHERE ?='' AND day IN (SELECT day FROM recent)
-        AND user_id<>? AND excluded=0 AND (finished_at IS NOT NULL OR expires_at<=?)
+        AND user_id<>? AND excluded=0 AND anonymous=0 AND (finished_at IS NOT NULL OR expires_at<=?)
       GROUP BY user_id ORDER BY MAX(day) DESC, ABS(MAX(score)-?) LIMIT 16
     ), choices AS (
       SELECT id AS user_id FROM accounts WHERE ?<>'' AND instr(lower(username),?)>0
@@ -149,7 +151,7 @@ async function dailyOpponents(db, account, roundId, ranks, now, best, query = ''
     SELECT a.id AS user_id, a.username AS name, MAX(d.score) AS best
       FROM choices c CROSS JOIN accounts a ON a.id=c.user_id
       CROSS JOIN daily_attempts d ON d.user_id=c.user_id
-      WHERE a.id<>? AND a.unranked=0 AND d.excluded=0 AND d.day<?
+      WHERE a.id<>? AND a.unranked=0 AND d.excluded=0 AND d.anonymous=0 AND d.day<?
         AND (d.finished_at IS NOT NULL OR d.expires_at<=?)
       GROUP BY a.id ORDER BY a.normalized_name=? DESC, ABS(MAX(d.score)-?) LIMIT 12
   `).bind(account.id, roundId, needle, account.id, now, target, needle, needle, needle || pinned.toLowerCase(),
@@ -279,12 +281,16 @@ async function getHonors(db, window, now) {
       FROM eligible
     ), totals AS (
       SELECT 'crowns' AS category, winner AS user_id, MAX(day) AS latest, COUNT(*) AS count
-      FROM podium WHERE winner <> tail GROUP BY winner
+      FROM podium WHERE winner <> tail
+        AND NOT EXISTS (SELECT 1 FROM daily_attempts p WHERE p.day = podium.day AND p.user_id = podium.winner AND p.anonymous = 1)
+      GROUP BY winner
       UNION ALL
-      SELECT 'tails', tail, MAX(day), COUNT(*) FROM podium WHERE winner <> tail GROUP BY tail
+      SELECT 'tails', tail, MAX(day), COUNT(*) FROM podium WHERE winner <> tail
+        AND NOT EXISTS (SELECT 1 FROM daily_attempts p WHERE p.day = podium.day AND p.user_id = podium.tail AND p.anonymous = 1)
+      GROUP BY tail
       UNION ALL
       SELECT 'regulars', user_id, MAX(day), COUNT(DISTINCT substr(day, 1, 10))
-      FROM daily_attempts WHERE day IN (SELECT day FROM eligible) AND excluded = 0 AND score > 0
+      FROM daily_attempts WHERE day IN (SELECT day FROM eligible) AND anonymous = 0 AND excluded = 0 AND score > 0
         AND user_id NOT IN (SELECT id FROM accounts WHERE unranked = 1)
       GROUP BY user_id
     ), places AS (
@@ -305,16 +311,23 @@ async function getHonors(db, window, now) {
 
 async function startAttempt(db, roundId, account, body, now) {
   if (body.roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
+  if (body.username !== undefined && body.username !== account.username) {
+    return json({ error: '账号已变化，请刷新后重新选择。' }, 409);
+  }
   const existing = await getAttempt(db, roundId, account.id);
   if (existing) return json({ attempt: attemptView(existing, now) });
+  if (body.anonymous !== undefined && typeof body.anonymous !== 'boolean') {
+    return json({ error: '请选择是否匿名参赛。' }, 400);
+  }
+  const { nickname, avatar } = body.anonymous ? anonymousPlayer : { nickname: account.username, avatar: account.avatar };
   const board = await getDayBoard(db, roundId);
   const requestedAt = Date.now();
   const startedAt = requestedAt + READY_MS;
   if (dailyWindow(requestedAt).roundId !== roundId) return json({ error: '挑战已换场，请刷新后开始。' }, 409);
   await db.prepare(`
-    INSERT OR IGNORE INTO daily_attempts (day, user_id, nickname, avatar, board, started_at, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).bind(roundId, account.id, account.username, account.avatar, board, startedAt, startedAt + ROUND_MS).run();
+    INSERT OR IGNORE INTO daily_attempts (day, user_id, nickname, avatar, anonymous, board, started_at, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(roundId, account.id, nickname, avatar, body.anonymous ? 1 : 0, board, startedAt, startedAt + ROUND_MS).run();
   // An active attempt cannot enter the rankings before the 60s cache
   // lifetime ends, unless it finishes early (invalidated in recordMove).
   return json({ attempt: attemptView(await getAttempt(db, roundId, account.id), Date.now()) });
