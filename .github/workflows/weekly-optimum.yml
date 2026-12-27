@@ -1,0 +1,32 @@
+name: Weekly puzzle optimum
+on:
+  schedule:
+    # 00:37 Beijing time. Check every day so interrupted jobs are retried.
+    - cron: '37 16 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: weekly-optimum
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'horsefamiliarwith309-debug/teamgame' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 165
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare isolated solver
+        run: |
+          python3 -m venv "$RUNNER_TEMP/weekly-venv"
+          "$RUNNER_TEMP/weekly-venv/bin/pip" install --only-binary=:all: python-sat==1.9.dev27
+          echo "$RUNNER_TEMP/weekly-venv/bin" >> "$GITHUB_PATH"
+          g++ -O3 -std=c++17 scripts/weekly/traps.cpp -o "$RUNNER_TEMP/traps"
+      - name: Solve missing weeks and prepare next Monday
+        env:
+          GAME_ORIGIN: https://teamgame-production.up.railway.app
+          WEEKLY_SOLVER_KEY: ${{ secrets.WEEKLY_SOLVER_KEY }}
+        run: node scripts/weekly/run.mjs "$RUNNER_TEMP/traps"

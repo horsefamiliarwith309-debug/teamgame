@@ -1,3 +1,4 @@
+import { moveLimit as limit, scoreSpecial } from './special.mjs';
 import { monday } from './records.mjs';
 import { cached, personalize } from './rank-cache.mjs';
 
@@ -5,7 +6,6 @@ function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-const limit = 25;
 export async function special(db, account, window, now, body, params = new URLSearchParams()) {
   const requested = params.get('week');
   const before = params.get('before');
@@ -16,7 +16,7 @@ export async function special(db, account, window, now, body, params = new URLSe
   const cursor = before && before < currentWeek ? before : currentWeek;
   const { results: archive } = await db.prepare('SELECT week FROM special_boards WHERE week<? ORDER BY week DESC LIMIT 13').bind(cursor).all();
   const weeks = archive.slice(0, 12).map(row => row.week);
-  const { createSolvableBoard, clearSelection, hasAvailableMove, BOARD_COLUMNS, BOARD_ROWS } = globalThis.FruitBoxEngine;
+  const { createSolvableBoard } = globalThis.FruitBoxEngine;
   const read = () => db.prepare('SELECT board FROM special_boards WHERE week = ?').bind(week).first();
   let puzzle = await read();
   if (!puzzle && week === currentWeek) {
@@ -30,22 +30,8 @@ export async function special(db, account, window, now, body, params = new URLSe
   if (body) {
     if (body.week !== week) return json({ error: '本周已结束，请重新进入新一周。' }, 409);
     if (body.username !== account.username) return json({ error: '账号已变化，请重新登录。' }, 401);
-    const invalid = () => json({ error: '未能验证本局操作。' }, 400);
-    if (!Array.isArray(body.moves) || !body.moves.length || body.moves.length > limit) return invalid();
-    let cells = Array.from(puzzle.board, (digit, id) => ({
-      id, row: Math.floor(id / BOARD_COLUMNS), column: id % BOARD_COLUMNS, value: Number(digit), active: true
-    }));
-    result = 0;
-    for (const move of body.moves) {
-      if (!Array.isArray(move) || move.length !== 4 || !move.every(Number.isInteger)) return invalid();
-      const [top, right, bottom, left] = move;
-      if (left < 0 || top < 0 || right > BOARD_COLUMNS || bottom > BOARD_ROWS || top >= bottom || left >= right) return invalid();
-      const step = clearSelection(cells, { top, right, bottom, left });
-      if (!step.cleared) return invalid();
-      cells = step.board;
-      result += step.cleared;
-    }
-    if (body.moves.length < limit && hasAvailableMove(cells)) return invalid();
+    result = scoreSpecial(puzzle.board, body.moves);
+    if (result === null) return json({ error: '未能验证本局操作。' }, 400);
     const saved = await db.prepare(`
       INSERT INTO special_scores (week,user_id,score,recorded_at) VALUES (?,?,?,?)
       ON CONFLICT(week,user_id) DO UPDATE SET score=excluded.score, recorded_at=excluded.recorded_at
@@ -59,7 +45,8 @@ export async function special(db, account, window, now, body, params = new URLSe
     FROM special_scores s JOIN accounts a ON a.id=s.user_id LEFT JOIN player_profiles p ON p.user_id=a.id
     WHERE s.week=? AND a.unranked=0 ORDER BY s.score DESC,s.recorded_at,s.user_id
   `).bind(week).all());
-  return json({ week, currentWeek, weeks, before: archive.length > 12 ? archive[11].week : null, limit, board: week === currentWeek ? puzzle.board : null, result, username: account?.username ?? null,
+  const optimum = await db.prepare('SELECT score FROM special_optima WHERE week=?').bind(week).first();
+  return json({ week, currentWeek, weeks, optimum: optimum?.score ?? null, before: archive.length > 12 ? archive[11].week : null, limit, board: week === currentWeek ? puzzle.board : null, result, username: account?.username ?? null,
     total: results.length, ...personalize(results, account, 50, offset) });
 }
 

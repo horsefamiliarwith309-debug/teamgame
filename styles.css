@@ -826,3 +826,11 @@ a { color: inherit; }
   .daily-round-picker { gap: 4px; padding-inline: 5px; }
   .daily-round-picker select { font-size: 12px; }
 }
+.special-optimum {
+  display: flex; align-items: center; gap: 7px; margin-top: 10px; padding: 10px;
+  color: #164d80; background: #e1f3ff; border: 1px solid #add8f1; border-radius: 10px;
+  font-size: 13px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.special-optimum strong { font-size: 19px; }
+.special-gap { margin-left: auto; font-size: 12px; }
+.special-review { width: 100%; margin-top: 6px; background: #fff2c1; color: #784709; border-radius: 9px; }

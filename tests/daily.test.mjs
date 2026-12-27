@@ -19,6 +19,7 @@ const resetPasswordSql = await readFile(new URL('../drizzle/0005_reset_password.
 const profileSql = await readFile(new URL('../drizzle/0006_player_profiles.sql', import.meta.url), 'utf8');
 const extraSql = await readFile(new URL('../drizzle/0007_replays_special.sql', import.meta.url), 'utf8');
 const performanceSql = await readFile(new URL('../drizzle/0008_daily_performance.sql', import.meta.url), 'utf8');
+const optimaSql = await readFile(new URL('../drizzle/0009_special_optima.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -33,6 +34,7 @@ function database() {
   sqlite.exec(profileSql);
   sqlite.exec(extraSql);
   sqlite.exec(performanceSql);
+  sqlite.exec(optimaSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -864,4 +866,48 @@ test('round and puzzle archives page without duplicates and support direct older
   const old = await api('/special?week=' + more.weeks.at(-1));
   assert.equal(old.week, more.weeks.at(-1));
   assert.equal(old.board, null);
+});
+
+test('weekly optimum is public but its verified steps stay private until Beijing Monday', async t => {
+  const { weeklyJob } = await import('../server/special.mjs');
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = Date.parse('2026-12-27T23:59:59.999+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const job = data => weeklyJob(env.DB, beijingDay(now), now, data ? 'POST' : 'GET', data);
+  const api = path => dailyApi(request('/api/daily/special' + path), env);
+  const week = '2026-12-21', next = '2026-12-28';
+  const moves = Array.from({ length: 25 }, (_, i) =>
+    [Math.floor(i / 5), (i % 5 + 1) * 2, Math.floor(i / 5) + 1, (i % 5) * 2]);
+  const ready = { week, board: '55'.repeat(80), moves, score: 50, excludedFrom: 51 };
+  assert.equal((await (await job()).json()).tasks.length, 2);
+  assert.equal((await job({ ...ready, score: 51, excludedFrom: 52 })).status, 400);
+  assert.equal((await job({ ...ready, moves: moves.slice(1) })).status, 400);
+  assert.equal((await job({ ...ready, week: '2027-01-04' })).status, 400);
+  assert.equal((await job(ready)).status, 200);
+  assert.equal((await job(ready)).status, 409);
+  assert.equal((await job({ ...ready, board: '19'.repeat(80) })).status, 409);
+  assert.equal((await job({ ...ready, week: next, board: '19'.repeat(80) })).status, 200);
+  assert.deepEqual((await (await job()).json()).tasks, []);
+  for (const path of ['', '?week=' + week + '&offset=50', '?before=' + next]) {
+    const data = await (await api(path)).json();
+    assert.equal(data.optimum, 50);
+    assert.deepEqual(data.weeks, []);
+    assert.equal(data.moves, undefined);
+    assert.equal(data.total, 0);
+  }
+  assert.equal((await api('?week=' + next)).status, 404);
+  for (const id of [week, next, 'invalid', '']) assert.equal((await api('/replay?week=' + id)).status, 403);
+  now++;
+  const current = await (await api('')).json();
+  assert.equal(current.week, next);
+  assert.equal(current.optimum, 50);
+  assert.equal(current.board, '19'.repeat(80));
+  assert.deepEqual(current.weeks, [week]);
+  assert.equal((await api('/replay?week=' + next)).status, 403);
+  const film = await api('/replay?week=' + week);
+  assert.equal(film.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await film.json(), { week, board: ready.board, score: 50, moves });
+  assert.equal((await (await api('?week=' + week)).json()).board, null);
+  assert.equal((await api('/replay?week=2026-12-14')).status, 404);
 });

@@ -1,3 +1,4 @@
+import { specialFilm } from './special.mjs';
 import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
 import { special, playback, profile } from './features.mjs';
@@ -411,6 +412,7 @@ export async function dailyApi(request, env) {
     }
     if (url.pathname === '/api/daily/playback') return playback(env.DB, account, window, now, url.searchParams);
     if (url.pathname === '/api/daily/profile') return profile(env.DB, account, window, now, url.searchParams.get('name'));
+    if (url.pathname === '/api/daily/special/replay') return specialFilm(env.DB, window.day, url.searchParams.get('week'));
     if (url.pathname === '/api/daily/special') return special(env.DB, account, window, now, null, url.searchParams);
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {

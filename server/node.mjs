@@ -1,10 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import app from '../dist/server/index.js';
 import { openDatabase } from './sqlite.mjs';
+import { weeklyJob } from './special.mjs';
+import { beijingDay } from './daily.mjs';
 
 const railwayDomain = process.env.RAILWAY_PUBLIC_DOMAIN;
 const railwayVolume = process.env.RAILWAY_VOLUME_MOUNT_PATH;
@@ -34,6 +37,14 @@ const DB = openDatabase(dbPath);
 function reject(res, status, error) {
   return res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
     .end(JSON.stringify({ error }));
+}
+
+function authenticatedJob(header) {
+  const secret = process.env.WEEKLY_SOLVER_KEY;
+  if (!secret || secret.length < 32) return false;
+  const expected = Buffer.from('Bearer ' + secret);
+  const supplied = Buffer.from(header || '');
+  return expected.length === supplied.length && timingSafeEqual(expected, supplied);
 }
 
 const server = createServer(async (req, res) => {
@@ -81,7 +92,17 @@ const server = createServer(async (req, res) => {
       }
       body = Buffer.concat(chunks);
     }
-    const response = await app.fetch(new Request(target, { method, headers, body }), { DB, precompressed: true });
+    let response;
+    if (target.pathname === '/internal/weekly-optimum') {
+      if (!authenticatedJob(headers.get('authorization'))) return reject(res, 403, '禁止访问。');
+      let input;
+      try { input = body?.length ? JSON.parse(body.toString('utf8')) : null; }
+      catch { return reject(res, 400, '请求格式错误。'); }
+      const now = Date.now();
+      response = await weeklyJob(DB, beijingDay(now), now, method, input);
+    } else {
+      response = await app.fetch(new Request(target, { method, headers, body }), { DB, precompressed: true });
+    }
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch {

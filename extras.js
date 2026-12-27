@@ -106,8 +106,19 @@ async function openSpecial(week) {
       return data.before;
     });
     extraBody.append(rankText("strong", "", "🏅 " + data.week + " 至 " + end));
-    if (past) extraBody.append(caption("本期已结束，以下为最终排行。"));
-    else extraBody.append(caption("每周一北京时间零点换图。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可反复挑战，登录后取本周最高分，同分并列。"), start);
+    const goal = rankText("div", "special-optimum", "");
+    goal.append(rankText("span", "", past ? "本期最高可得" : "本周最高可得"),
+      rankText("strong", "", data.optimum == null ? "计算中…" : data.optimum + " 分"));
+    if (data.myRank && data.optimum != null) {
+      const gap = data.optimum - data.myRank.score;
+      goal.append(rankText("span", "special-gap", gap === 0 ? "已达最高分" : "还差 " + gap + " 分"));
+    }
+    extraBody.append(goal);
+    if (past) {
+      if (data.optimum != null) extraBody.append(action("最优解复盘", () => reviewSpecial(data.week), "text-button special-review"));
+      extraBody.append(caption("本期已结束，以下为最终排行。"));
+    }
+    else extraBody.append(caption("北京时间周一零点换图并开放上期最优解。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可反复挑战，登录后取本周最高分，同分并列。"), start);
     if (!past && !data.username) extraBody.append(action("先登录再挑战", () => {
       extraDialog.close();
       openPracticeLogin(true);
@@ -318,7 +329,7 @@ function logSelection(inspected) {
   }
 }
 
-function showFilm(frames, label, finalScore) {
+function showFilm(frames, label, finalScore, specialWeek = null) {
   panel(label);
   if (!frames.length) return extraBody.append(caption("本局没有可回看的操作。"));
   const board = rankText("div", "film-grid", "");
@@ -362,8 +373,9 @@ function showFilm(frames, label, finalScore) {
   const train = action("从这一步重玩", () => { stop(); trainFrom(frames[index].board); });
   controls.append(prev, play, next);
   const tools = rankText("div", "film-tools", "");
-  tools.append(speed, jump, train);
-  extraBody.append(info, board, slider, controls, tools, caption("最终 " + finalScore + " 分 · 从操作前的棋盘重练 90 秒，不计榜"));
+  const back = action("返回本期排行", () => openSpecial(specialWeek), "text-button");
+  tools.append(speed, jump, specialWeek ? back : train);
+  extraBody.append(info, board, slider, controls, tools, caption("最终 " + finalScore + " 分" + (specialWeek ? " · 高亮格为本步消除的数字" : " · 从操作前的棋盘重练 90 秒，不计榜")));
   function stop() {
     clearTimeout(filmTimer);
     filmTimer = null;
@@ -396,6 +408,38 @@ function showFilm(frames, label, finalScore) {
   seek(0);
 }
 
+function filmFrames(film, errors = []) {
+  let board = decodeCells(film.board);
+  let points = 0;
+  const frames = [];
+  for (const [top, right, bottom, left, at] of film.moves) {
+    const rect = { top, right, bottom, left };
+    const inspected = inspectSelection(board, rect);
+    const f = frameFor(board, inspected, points, at);
+    frames.push(...errors.filter(e => e.board === f.board), f);
+    const step = clearSelection(board, rect, inspected);
+    points += step.cleared;
+    board = step.board;
+  }
+  frames.push(...errors.filter(e => e.board === encodeBoard(board)));
+  if (points !== film.score) throw new Error();
+  return frames;
+}
+
+async function reviewSpecial(week) {
+  const id = panel("最优解复盘");
+  extraBody.append(caption("正在加载最优解…"));
+  try {
+    const film = await apiRequest("/api/daily/special/replay?week=" + encodeURIComponent(week));
+    if (id !== extraRequest) return;
+    showFilm(filmFrames(film), "最优解 · " + film.score + " 分", film.score, week);
+  } catch (error) {
+    if (id === extraRequest) extraBody.replaceChildren(
+      caption(error.status ? error.message : "暂时无法加载最优解。"),
+      action("返回本期排行", () => openSpecial(week), "text-button"));
+  }
+}
+
 async function reviewDaily(champion) {
   const data = dailyData;
   const title = champion ? "冠军录像" : "个人复盘";
@@ -406,20 +450,7 @@ async function reviewDaily(champion) {
   try {
     const film = await apiRequest("/api/daily/playback?round=" + encodeURIComponent(data.roundId) + (champion ? "&view=champion" : ""));
     if (id !== extraRequest) return;
-    let board = decodeCells(film.board);
-    let points = 0;
-    const frames = [];
-    for (const [top, right, bottom, left, at] of film.moves) {
-      const rect = { top, right, bottom, left };
-      const inspected = inspectSelection(board, rect);
-      const f = frameFor(board, inspected, points, at);
-      frames.push(...errors.filter(e => e.board === f.board), f);
-      const step = clearSelection(board, rect, inspected);
-      points += step.cleared;
-      board = step.board;
-    }
-    frames.push(...errors.filter(e => e.board === encodeBoard(board)));
-    if (points !== film.score) throw new Error();
+    const frames = filmFrames(film, errors);
     showFilm(frames, champion ? "冠军 · " + film.name : title, points);
   } catch (error) {
     if (id === extraRequest) extraBody.replaceChildren(caption(error.status ? error.message : "录像暂时不可用，请稍后再试。"));
