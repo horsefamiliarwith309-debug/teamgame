@@ -3,7 +3,7 @@ import { specialFilm } from './special.mjs';
 import { cached, personalize } from './rank-cache.mjs';
 import '../engine.js';
 import { special, playback, profile } from './features.mjs';
-import { weekly, personal, monday } from './records.mjs';
+import { weekly, personal, monday, monthStart, season, seasonWinners, growth } from './records.mjs';
 import { getAccount } from './account.mjs';
 
 const { BOARD_COLUMNS, BOARD_ROWS, ROUND_SECONDS, READY_MS, nextCombo, inspectSelection, clearSelection, hasAvailableMove, createSolvableBoard } = globalThis.FruitBoxEngine;
@@ -211,12 +211,18 @@ async function getDaily(db, window, account, now, requested, lobby = false, para
     roundRanks(db, roundId, now, roundId !== window.roundId)
   ]);
   const view = attemptView(attempt, now);
-  const { myRank, leaderboard } = personalize(ranks.results, account, lobby ? 0 : 50);
+  const winners = !lobby && roundId === window.roundId ? await seasonWinners(db, window.day, now) : [];
+  const { myRank, leaderboard } = personalize(ranks.results, account, lobby ? 0 : 50, 0, winners);
   const rankedCount = ranks.results[0]?.total ?? 0;
   const stats = (lobby || (account && !view && roundId === window.roundId))
     ? await weekly(db, account, window.day, now, null, true) : null;
   if (lobby) {
+    const specialSummary = await db.prepare(`SELECT
+      (SELECT score FROM special_optima WHERE week = ?) AS optimum,
+      (SELECT score FROM special_scores WHERE week = ? AND user_id = ?) AS best`)
+      .bind(stats.week, stats.week, account?.id ?? null).first();
     return json({
+      special: specialSummary,
       lastResult: await lastResult(db, account, roundId, now),
       roundId, nextAt: window.nextAt, serverNow: now, rankedCount,
       status: view?.status ?? 'available', expiresAt: attempt?.expires_at,
@@ -391,8 +397,10 @@ async function recordMove(db, userId, body, now) {
   if (!updated) return json({ attempt: attemptView(await getAttempt(db, roundId, userId), Date.now()), accepted: false });
   if (finished) {
     const week = monday(roundId.slice(0, 10));
+    const month = monthStart(roundId);
     const current = dailyWindow(now).roundId;
     db.rankCache?.invalidateKeys('daily:round:' + roundId, 'daily:week:' + week, 'daily:report:' + week,
+      'daily:month:' + month, 'daily:monthReport:' + month, 'daily:pendingMonth:' + month,
       'daily:active:' + week, ...(roundId < current ? ['daily:honors:' + current] : []));
   }
   return json({ attempt: attemptView(updated, Date.now()), accepted: true });
@@ -408,6 +416,10 @@ export async function dailyApi(request, env) {
   }
   const account = await getAccount(request, env.DB);
   if (request.method === 'GET') {
+    if (url.pathname === '/api/daily/growth') {
+      if (!account) return json({ error: '请登录后查看成长记录。' }, 401);
+      return json(await growth(env.DB, account, window, now));
+    }
     if (url.pathname === '/api/daily/archive') return json(await roundPage(env.DB, window.roundId, url.searchParams.get('before')));
     if (url.pathname === '/api/daily/opponents') {
       if (!account) return json({ error: '请先登录。' }, 401);
@@ -421,7 +433,8 @@ export async function dailyApi(request, env) {
       if (!round || round > window.roundId || !/^\d{4}-\d\d-\d\d(T00|T12)?$/.test(round)
           || !Number.isSafeInteger(offset) || offset < 0) return json({ error: '无效页码。' }, 400);
       const { results } = await roundRanks(env.DB, round, now, round !== window.roundId);
-      return json(personalize(results, account, 50, offset));
+      const winners = round === window.roundId ? await seasonWinners(env.DB, window.day, now) : [];
+      return json(personalize(results, account, 50, offset, winners));
     }
     if (url.pathname === '/api/daily/playback') return playback(env.DB, account, window, now, url.searchParams);
     if (url.pathname === '/api/daily/profile') return profile(env.DB, account, window, now, url.searchParams.get('name'));
@@ -430,6 +443,11 @@ export async function dailyApi(request, env) {
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/lobby') {
     return getDaily(env.DB, window, account, now, null, true);
+  }
+  if (request.method === 'GET' && url.pathname === '/api/daily/season') {
+    const offset = Number(url.searchParams.get('offset'));
+    if (!Number.isSafeInteger(offset) || offset < 0) return json({ error: '无效页码。' }, 400);
+    return json(await season(env.DB, account, window.day, now, url.searchParams.get('month'), offset));
   }
   if (request.method === 'GET' && url.pathname === '/api/daily/weekly') {
     const offset = Number(url.searchParams.get('offset'));

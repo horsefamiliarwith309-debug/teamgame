@@ -26,7 +26,7 @@ export function createRankCache(sqlite) {
       let expires = until;
       if (key.startsWith('daily:round:')) {
         expires = roundDeadline.get(key.slice('daily:round:'.length), now, until).expiry ?? until;
-      } else if (/^daily:(week|active|report|honors):/.test(key)) {
+      } else if (/^daily:(week|active|report|honors|month|monthReport|pendingMonth):/.test(key)) {
         expires = deadline.get(now, now, until).expiry ?? until;
       }
       const value = load();
@@ -52,8 +52,11 @@ export function cached(db, key, now, ttl, load) {
 
 // Shared rows stay on the server. Project only the requested page and the
 // caller's own row, which may be outside that list.
-export function personalize(rows, account, limit = 50, offset = 0) {
+export function personalize(rows, account, limit = 50, offset = 0, winners = []) {
   function visible({ user_id, anonymous, ...row }) {
+    if (!anonymous && winners.some(winner => !winner.anonymous && winner.user_id === user_id)) {
+      row.seasonTitle = '月度冠军';
+    }
     return { ...row, ...(anonymous && anonymousPlayer), isMe: Number(user_id === account?.id) };
   }
   const mine = account && rows.find(row => row.user_id === account.id);

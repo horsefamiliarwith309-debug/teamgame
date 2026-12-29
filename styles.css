@@ -839,3 +839,25 @@ a { color: inherit; }
 .special-optimum strong { font-size: 19px; }
 .special-gap { margin-left: auto; font-size: 12px; }
 .special-review { width: 100%; margin-top: 6px; background: #fff2c1; color: #784709; border-radius: 9px; }
+
+#special-summary:not(:empty) { display: block; margin-top: 3px; font-size: 11px; font-weight: 650; }
+.lobby-links [data-record="season"] { flex: .65; }
+.special-meter { width: 100%; height: 8px; margin-top: 4px; accent-color: #168267; }
+.personal-tabs:has(button:nth-child(4)) { grid-template-columns: 1fr 1fr .73fr 1fr; }
+.period-tabs { grid-template-columns: 1fr 1fr; margin-bottom: 10px; }
+.season-picks { grid-column: 1 / -1; }
+.season-picks summary { padding: 6px 0; cursor: pointer; }
+.season-picks span { display: inline-block; padding: 5px 10px 5px 0; }
+.season-medal { padding: 9px; border-radius: 10px; color: #783f0a; background: #ffedb5; text-align: center; font-weight: 750; }
+.growth-chart { display: grid; padding: 10px; border-radius: 12px; background: #e6f4fc; color: #19577b; }
+.growth-chart strong { text-align: center; font-size: 14px; }
+.growth-chart svg { width: 100%; font-size: 11px; fill: #245675; }
+.growth-chart input { width: 90%; justify-self: end; height: 30px; accent-color: #227fa6; }
+.record-line.peak-segment progress { accent-color: #cf8500; }
+@media (max-width: 370px) {
+  .lobby-links button { font-size: 12px; }
+  #mode-info { font-size: 11px; }
+  .special-optimum { gap: 4px; padding-inline: 6px; }
+  .special-optimum strong { font-size: 16px; }
+  .record-stats dd { font-size: 15px; }
+}

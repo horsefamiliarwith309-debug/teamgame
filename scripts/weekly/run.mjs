@@ -1,4 +1,5 @@
 // Trusted scheduled runner. Never log boards, solution steps, credentials or HTTP bodies.
+import { weeklyCandidate } from '../../server/weekly-board.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { scoreSpecial, moveLimit } from '../../server/special.mjs';
@@ -24,14 +25,22 @@ async function request(result) {
   throw Error('Game unavailable');
 }
 
-const { tasks, limit, current } = await request();
+const { tasks, limit, current, refresh } = await request();
+if (refresh) tasks.unshift({ week: refresh, refresh: true });
 if (limit !== moveLimit) throw Error('Scoring rules have changed');
 console.log('Pending weekly puzzles:', tasks.length);
 for (const task of tasks) {
   try {
     // A future board remains private until solver and server have verified it.
     // Never replace an existing puzzle, even if solving it takes longer.
-    const board = task.board ?? globalThis.FruitBoxEngine.createSolvableBoard().board.map(c => c.value).join('');
+    if (!task.board) {
+      const { board, score, moves } = weeklyCandidate();
+      if (scoreSpecial(board, moves) !== score) throw Error('Invalid generated solution');
+      await request({ week: task.week, refresh: task.refresh, board, moves, score, excludedFrom: score + 1 });
+      console.log('Generated and verified', task.week);
+      continue;
+    }
+    const board = task.board;
     const child = spawnSync('python3', [solver, process.argv[2]], {
       input: board, encoding: 'utf8', env: { PATH: process.env.PATH },
       timeout: (task.week === current ? 3600 : 1800) * 1000, killSignal: 'SIGKILL'

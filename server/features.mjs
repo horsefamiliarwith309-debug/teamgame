@@ -1,3 +1,4 @@
+import { weeklyCandidate } from './weekly-board.mjs';
 import { publicIdentity } from './identity.mjs';
 import { moveLimit as limit, scoreSpecial } from './special.mjs';
 import { monday } from './records.mjs';
@@ -17,12 +18,16 @@ export async function special(db, account, window, now, body, params = new URLSe
   const cursor = before && before < currentWeek ? before : currentWeek;
   const { results: archive } = await db.prepare('SELECT week FROM special_boards WHERE week<? ORDER BY week DESC LIMIT 13').bind(cursor).all();
   const weeks = archive.slice(0, 12).map(row => row.week);
-  const { createSolvableBoard } = globalThis.FruitBoxEngine;
   const read = () => db.prepare('SELECT board FROM special_boards WHERE week = ?').bind(week).first();
   let puzzle = await read();
   if (!puzzle && week === currentWeek) {
-    const board = createSolvableBoard().board.map(c => c.value).join('');
-    await db.prepare('INSERT OR IGNORE INTO special_boards VALUES (?, ?)').bind(week, board).run();
+    const { board, score, moves } = weeklyCandidate();
+    if (scoreSpecial(board, moves) !== score) throw Error('Invalid weekly puzzle');
+    await db.batch([
+      db.prepare('INSERT OR IGNORE INTO special_boards VALUES (?, ?)').bind(week, board),
+      db.prepare("INSERT OR IGNORE INTO special_optima (week,score,moves,solved_at) SELECT week,?,?,? FROM special_boards WHERE week=? AND board=?")
+        .bind(score, JSON.stringify(moves), now, week, board)
+    ]);
     puzzle = await read();
   }
   if (!puzzle || week > currentWeek) return json({ error: '找不到这期挑战。' }, 404);
@@ -34,10 +39,12 @@ export async function special(db, account, window, now, body, params = new URLSe
     result = scoreSpecial(puzzle.board, body.moves);
     if (result === null) return json({ error: '未能验证本局操作。' }, 400);
     const saved = await db.prepare(`
-      INSERT INTO special_scores (week,user_id,score,recorded_at) VALUES (?,?,?,?)
-      ON CONFLICT(week,user_id) DO UPDATE SET score=excluded.score, recorded_at=excluded.recorded_at
-      WHERE excluded.score > special_scores.score
-    `).bind(week, account.id, result, now).run();
+      INSERT INTO special_scores (week,user_id,score,recorded_at,moves) VALUES (?,?,?,?,?)
+      ON CONFLICT(week,user_id) DO UPDATE SET score=excluded.score, recorded_at=CASE
+        WHEN excluded.score > special_scores.score THEN excluded.recorded_at ELSE special_scores.recorded_at END,
+        moves=excluded.moves
+      WHERE excluded.score > special_scores.score OR (excluded.score = special_scores.score AND special_scores.moves IS NULL)
+    `).bind(week, account.id, result, now, JSON.stringify(body.moves)).run();
     if (saved.changes !== 0) db.rankCache?.invalidateKeys('special:' + week);
   }
   const { results } = await cached(db, 'special:' + week, now, 30000, async () => db.prepare(`
@@ -47,7 +54,10 @@ export async function special(db, account, window, now, body, params = new URLSe
     WHERE s.week=? AND a.unranked=0 ORDER BY s.score DESC,s.recorded_at,s.user_id
   `).bind(week).all());
   const optimum = await db.prepare('SELECT score FROM special_optima WHERE week=?').bind(week).first();
-  return json({ week, currentWeek, weeks, optimum: optimum?.score ?? null, before: archive.length > 12 ? archive[11].week : null, limit, board: week === currentWeek ? puzzle.board : null, result, username: account?.username ?? null,
+  const mine = account && !offset && !before ? await db.prepare(
+    'SELECT moves FROM special_scores WHERE week=? AND user_id=?'
+  ).bind(week, account.id).first() : null;
+  return json({ bestMoves: mine?.moves ? JSON.parse(mine.moves) : null, week, currentWeek, weeks, optimum: optimum?.score ?? null, before: archive.length > 12 ? archive[11].week : null, limit, board: week === currentWeek || params.get('play') === '1' ? puzzle.board : null, result, username: account?.username ?? null,
     total: results.length, ...personalize(results, account, 50, offset) });
 }
 

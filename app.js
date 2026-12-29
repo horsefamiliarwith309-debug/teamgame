@@ -232,6 +232,9 @@ function goalText(goal) {
 function drawLobby(clockOnly = false) {
   const data = lobbyData;
   if (!clockOnly) {
+    const special = data?.special;
+    document.querySelector("#special-summary").textContent = special
+      ? "最高 " + (special.optimum ?? "计算中") + " · 我的 " + (special.best ?? "—") : "";
     lobbyWeek.hidden = !data?.week && !data?.participants;
     lobbyTitle.textContent = "每日挑战";
   }
@@ -361,7 +364,10 @@ function renderBoard(changed = game.board) {
   }
   renderSelection();
   scoreElement.firstChild.nodeValue = String(score);
-  scoreElement.querySelector("small").hidden = mode === "endless";
+  const maximum = scoreElement.querySelector("small");
+  maximum.hidden = mode === "endless";
+  const limit = "/" + (mode === "special" && weeklyGame.optimum || TOTAL_APPLES);
+  if (maximum.textContent !== limit) maximum.textContent = limit;
   if (mode === "training") {
     bestLabel.textContent = "不计榜";
     bestElement.textContent = "+" + (score - trainingStart.points);
@@ -374,7 +380,7 @@ function renderBoard(changed = game.board) {
     return;
   }
   if (extraModes[mode]) {
-    bestLabel.textContent = mode === "special" ? "本周最佳" : "本机最佳";
+    bestLabel.textContent = mode === "special" ? (weeklyGame.past ? "往期最佳" : "本周最佳") : "本机最佳";
     bestElement.textContent = mode === "special" ? weeklyGame.myRank?.score ?? "—" : Math.max(score, localModeBest(mode));
     return;
   }
@@ -503,7 +509,7 @@ function setStatus(nextStatus) {
   practiceRecordsPanel.hidden = status !== "practice-records";
   roundView.hidden = !lobby.hidden || !dailyPanel.hidden || !practiceRecordsPanel.hidden;
   const playing = status === "playing";
-  undoButton.hidden = mode !== "clean" || !playing;
+  undoButton.hidden = !["clean", "special"].includes(mode) || !playing;
   undoButton.disabled = !practiceClears;
   // Expose the result controls before any work on the game grid.
   const finished = isResult(status);
@@ -583,7 +589,7 @@ function renderTimer() {
   }
   timerElement.hidden = untimed;
   if (untimed) {
-    if (mode === "clean") undoButton.disabled = !practiceClears;
+    undoButton.disabled = !practiceClears;
     info.textContent = mode === "special" ? strategyText() : "已用 " + practiceClears + " 步 · 剩余 " + (TOTAL_APPLES - score) + " 格";
     sprint.hidden = true;
     delete timerElement.dataset.seconds;
@@ -665,8 +671,9 @@ function beginRound(replay = false, variant = null, resume = null) {
   practiceClears = 0;
   combo = maxCombo = 0;
   lastClearAt = null;
+  if (variant === "special" && resume) restoreMoves(resume);
   if (variant === "clean") {
-    if (resume) restoreClean(resume);
+    if (resume) restoreMoves(resume);
     saveClean();
   }
   remainingMs = extraModes[mode]?.ms ?? ROUND_MS;
@@ -1068,11 +1075,12 @@ function renderSummary(container, { score, clears, peak, metric, highlight }) {
   feature.hidden = !highlight;
   feature.textContent = highlight;
   content.querySelector(".summary-score strong").textContent = score;
-  content.querySelector(".summary-score span").textContent = `/ ${TOTAL_APPLES}`;
+  const optimum = mode === "special" && weeklyGame.optimum;
+  content.querySelector(".summary-score span").textContent = "/ " + (optimum || TOTAL_APPLES);
   const progress = content.querySelector("progress");
-  progress.max = TOTAL_APPLES;
+  progress.max = optimum || TOTAL_APPLES;
   progress.value = score;
-  content.querySelector(".summary-progress span").textContent = `已清除 ${Math.round(score / TOTAL_APPLES * 100)}%`;
+  content.querySelector(".summary-progress span").textContent = optimum ? "达成 " + percentOfOptimum(score, optimum) : `已清除 ${Math.round(score / TOTAL_APPLES * 100)}%`;
   const stats = content.querySelector(".summary-stats");
   const metrics = [["成功消除", `${clears} 次`], ["最高连击", peak == null ? "—" : `${peak} 连击`]];
   if (metric) metrics.push(metric);
@@ -1095,7 +1103,7 @@ function rankEntry(entry, onPodium, daily = rankBoard === "today") {
     rankText("strong", "rank-name", entry.nickname),
     rankText("strong", "rank-score", daily ? `${entry.score} 分` : `${entry.count} 次`)
   );
-  if (entry.title) row.querySelector(".rank-name").append(rankText("small", "rank-title-badge", entry.title));
+  if (entry.seasonTitle || entry.title) row.querySelector(".rank-name").append(rankText("small", "rank-title-badge", entry.seasonTitle || entry.title));
   if (!entry.anonymous) attachPlayerCard(row, entry.nickname);
   if (onPodium) row.setAttribute("aria-label", `第 ${entry.rank} 名 ${entry.nickname}`);
   return row;

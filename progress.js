@@ -46,9 +46,9 @@ function openClean() {
     action("继续上次挑战", () => start(true)), action("放弃进度，开新图", () => start(false), "text-button"));
 }
 // Rebuild snapshots from verified moves so a reload also preserves undo and replay.
-function restoreClean(moves) {
+function restoreMoves(moves) {
   for (const move of moves) {
-    if (!Array.isArray(move) || move.length !== 5 || !move.every(Number.isInteger)) break;
+    if (!Array.isArray(move) || move.length !== (mode === "special" ? 4 : 5) || !move.every(Number.isInteger)) break;
     const [top, right, bottom, left, peak] = move;
     if (top < 0 || left < 0 || bottom > BOARD_ROWS || right > BOARD_COLUMNS || top >= bottom || left >= right) break;
     const rect = { top, right, bottom, left };
@@ -60,27 +60,27 @@ function restoreClean(moves) {
     game = { ...game, board: result.board };
     score += result.cleared;
     practiceClears++;
-    maxCombo = Math.max(maxCombo, Math.min(peak, practiceClears));
+    maxCombo = Math.max(maxCombo, Math.min(peak ?? 0, practiceClears));
   }
 }
-function undoClean() {
-  if (mode !== "clean" || !["playing", "blocked"].includes(status) || !extraMoves.length) return;
+function undoMove() {
+  if (!["clean", "special"].includes(mode) || !["playing", "blocked", "steps"].includes(status) || !extraMoves.length) return;
   cancelDrag();
   keyboardRange = null;
   const moves = extraMoves.slice(0, -1);
-  game = cleanBoard;
+  game = mode === "special" ? { board: decodeCells(weeklyGame.board) } : cleanBoard;
   score = practiceClears = combo = maxCombo = 0;
   lastClearAt = null;
   localFrames = [];
   extraMoves = [];
-  restoreClean(moves);
-  saveClean();
+  restoreMoves(moves);
+  if (mode === "clean") saveClean();
   setStatus("playing");
   renderBoard();
   renderTimer();
   setFeedback("已撤销上一步。");
 }
-undoButton.onclick = undoClean;
+undoButton.onclick = undoMove;
 
 const bonus = document.querySelector("#bonus");
 const bonuses = [2000, 1800, 1500, 1200, 1000];
@@ -212,8 +212,9 @@ function strategyText() {
   const left = weeklyGame.limit - practiceClears;
   const average = practiceClears ? (score / practiceClears).toFixed(1) : "—";
   const goal = weeklyGame.myRank?.score ?? weeklyGame.leaderboard[0]?.score;
-  const need = goal != null && goal < TOTAL_APPLES && goal >= score && left ? Math.ceil((goal + 1 - score) * 10 / left) / 10 : null;
-  return "剩 " + left + " 步 · 均分 " + average + (need ? " · 超" + (weeklyGame.myRank ? "自己" : "榜首") + "需 " + need + "/步" : "");
+  const need = goal != null && goal < (weeklyGame.optimum ?? TOTAL_APPLES) && goal >= score && left ? Math.ceil((goal + 1 - score) * 10 / left) / 10 : null;
+  return (weeklyGame.past ? "试玩 · " : "") + "剩" + left + "步 · 均" + average +
+    (need ? " · 超" + (weeklyGame.myRank ? "自己" : "榜首") + "需" + need + "/步" : "");
 }
 
 // The server validates the moves and keeps the highest score. Only the best
@@ -228,7 +229,13 @@ function retryWeekly() {
   if (pending?.username === name && Array.isArray(pending.moves)) submitWeekly(pending);
 }
 function finishWeekly() {
-  const { week, username } = weeklyGame;
+  const { week, username, past, optimum } = weeklyGame;
+  if (optimum) practiceResultRecords.append(caption(score === optimum ? "已达本期最高分" : "距本期最高还差 " + (optimum - score) + " 分"));
+  if (extraMoves.length) practiceResultRecords.append(action("撤销上一步", undoMove, "text-button"));
+  if (past) {
+    practiceResultRecords.append(action("返回本期排行", () => openSpecial(week), "text-button"));
+    return showPracticeSync("local", "往期试玩，不计入排名。");
+  }
   const key = weeklyPending + username;
   const prior = localJSON(key);
   const pending = prior?.week === week && prior.username === username && prior.score >= score
@@ -259,6 +266,7 @@ async function submitWeekly(pending) {
     if (!current() || data.myRank?.score < weeklyGame.myRank?.score) return;
     const before = weeklyGame.myRank?.rank;
     weeklyGame.myRank = data.myRank;
+    weeklyGame.bestMoves = data.bestMoves;
     bestElement.textContent = data.myRank?.score ?? "—";
     showPracticeSync("saved", data.myRank ? "本周最佳 " + data.myRank.score + " 分 · 第 " + data.myRank.rank + " 名" + (before ? " · " + rankChange(before, data.myRank.rank, "开局前") : " · 首次上榜") : "已核对，未参与排名");
   } catch (error) {

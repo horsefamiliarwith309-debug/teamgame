@@ -21,12 +21,12 @@ const showTeamReport = (() => {
     image.hidden = active;
     details.hidden = !active;
     format.textContent = active ? "看图片版" : "看文字版";
-    note.textContent = active ? "可复制文字或保存周报图片" : "长按图片可保存或转发";
+    note.textContent = active ? "可复制文字或保存战报图片" : "长按图片可保存或转发";
     dialog.scrollTop = 0;
   }
   format.onclick = () => setTextMode(details.hidden);
 
-  function makeCard({ label, points, clears, peak, rank, account, team, url, endless }) {
+  function makeCard({ label, points, clears, peak, rank, account, team, url, endless, optimum }) {
     const canvas = document.createElement("canvas");
     canvas.width = 840;
     canvas.height = 1280;
@@ -91,8 +91,9 @@ const showTeamReport = (() => {
         row.append(rankText("b", "", name), rankText("span", "", who), rankText("strong", "", value));
         details.append(row);
       });
-      line("累计排名取最佳五天 · 团队总分含全部得分场次", 922, 26);
-      const rules = "排名取最佳五天，团队总分含全部得分场次。进步看首末两个得分日的最高分涨幅，稳定看至少三天的日最高分差距。";
+      const days = team.month ? "十五" : "五";
+      line("累计排名取最佳" + days + "天 · 团队总分含全部得分场次", 922, 26);
+      const rules = "排名取最佳" + days + "天，团队总分含全部得分场次。进步看首末两个得分日的最高分涨幅，稳定看至少三天的日最高分差距。";
       lines.push(rules);
       details.append(rankText("p", "record-note", rules));
     } else {
@@ -102,14 +103,15 @@ const showTeamReport = (() => {
       if (account?.title) line("✦  " + account.title + "  ✦", 402, 32, "#94510e");
       line(points + " 分", 540, 142, "#a55a0e");
       box(131, 650, 578, 22, "#d5eaf4", 11);
-      if (points) box(131, 650, endless ? 578 : 578 * points / TOTAL_APPLES, 22, "#1f88bc", 11);
-      const percent = Math.round(points / TOTAL_APPLES * 100);
-      line(endless ? "无尽补数 · 累计消除" : "清除率 " + percent + "%", 721, 34);
+      const maximum = optimum || TOTAL_APPLES;
+      if (points) box(131, 650, endless ? 578 : 578 * points / maximum, 22, "#1f88bc", 11);
+      const ratio = optimum ? "达成率 " + percentOfOptimum(points, optimum) : "清除率 " + Math.round(points / maximum * 100) + "%";
+      line(endless ? "无尽补数 · 累计消除" : ratio, 721, 34);
       const stats = "消除 " + clears + " 次" + (peak != null ? "  ·  最高 " + peak + " 连击" : "");
       line(stats, 789, 37);
       box(110, 854, 620, 82, "#ffdf87", 41);
       line(rank || "你能超过我吗？", 895, 38, "#71440d");
-      lines.push(who, account?.title, endless ? points + " 分" : points + " / " + TOTAL_APPLES + " 分 · 清除率 " + percent + "%", stats, rank, "你能超过我吗？");
+      lines.push(who, account?.title, endless ? points + " 分" : points + " / " + maximum + " 分 · " + ratio, stats, rank, "你能超过我吗？");
     }
     if (typeof qrcode === "function") {
       const qr = qrcode(0, "M");
@@ -127,7 +129,7 @@ const showTeamReport = (() => {
         }
       }
       line(team ? "扫码查看完整排名" : "扫码来挑战", 1052, 38, blue, 282, 395);
-      line(team ? "本周累计 · 团队周报" : "框选数字，凑成 10", 1117, 30, blue, 282);
+      line(team ? (team.month ? "月度赛季 · 赛季战报" : "本周累计 · 团队周报") : "框选数字，凑成 10", 1117, 30, blue, 282);
     } else {
       line(url, 1080, 27);
     }
@@ -137,8 +139,8 @@ const showTeamReport = (() => {
 
   function preview(data) {
     const canvas = makeCard(data);
-    document.querySelector("#share-title").textContent = data.team ? "团队周报" : "分享战报";
-    save.download = data.team ? "凑个十周报-" + data.team.week + ".png" : "凑个十战报.png";
+    document.querySelector("#share-title").textContent = data.team ? (data.team.month ? "赛季战报" : "团队周报") : "分享战报";
+    save.download = data.team?.month ? "凑个十月赛-" + data.team.month + ".png" : data.team ? "凑个十周报-" + data.team.week + ".png" : "凑个十战报.png";
     if (data.account || (data.team && (practiceRecords?.account || dailyData?.account))) countActivity(data.team ? "report" : "card");
     const id = ++previewId;
     image.alt = text.value;
@@ -191,8 +193,8 @@ const showTeamReport = (() => {
   document.querySelector("#practice-share").onclick = () => preview({
     account: isAnonymousReplay() ? anonymous : mode === "replay" ? dailyData.account : practiceRecords?.account,
     url: home,
-    endless: mode === "endless",
-    label: extraModes[mode]?.name || (mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习"), points: score, clears: practiceClears, peak: maxCombo
+    endless: mode === "endless", optimum: mode === "special" && weeklyGame.optimum,
+    label: mode === "special" && weeklyGame.past ? "往期试玩 · 不计榜" : extraModes[mode]?.name || (mode === "replay" ? "同图再挑战 · 不计榜" : "自由练习"), points: score, clears: practiceClears, peak: maxCombo
   });
   document.querySelector("#copy-report").onclick = async () => {
     try {
@@ -212,6 +214,6 @@ const showTeamReport = (() => {
     }
   };
   return (team, end) => preview({
-    team, label: "团队周报 · " + team.week + " 至 " + end.slice(5), url: home + "?week=" + team.week
+    team, label: team.month ? "赛季战报 · " + team.month.slice(0, 7) : "团队周报 · " + team.week + " 至 " + end.slice(5), url: home + (team.month ? "?month=" + team.month : "?week=" + team.week)
   });
 })();

@@ -129,7 +129,7 @@ function findPlacementCandidates(active, rows, columns) {
     }
     return candidates;
 }
-function placeGroups(groups, rows, columns, random) {
+function placeGroups(groups, rows, columns, random, ordered = false) {
     const cellCount = rows * columns;
     const active = new Array(cellCount).fill(true);
     const values = new Array(cellCount).fill(0);
@@ -137,7 +137,7 @@ function placeGroups(groups, rows, columns, random) {
     const solution = [];
     while (unplaced.length > 0) {
         const candidatesBySize = findPlacementCandidates(active, rows, columns);
-        const eligibleGroups = unplaced
+        const eligibleGroups = (ordered ? unplaced.slice(0, 1) : unplaced)
             .map((group, index) => ({ group, index }))
             .filter(({ group }) => candidatesBySize.has(group.length));
         if (eligibleGroups.length === 0)
@@ -328,6 +328,7 @@ globalThis.FruitBoxEngine = {
     createSeededRandom,
     dailyBoardSeed,
     nextCombo,
+    placeGroups,
     createSolvableBoard,
     createBoard,
     normalizeSelection,

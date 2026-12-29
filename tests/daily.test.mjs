@@ -21,6 +21,7 @@ const extraSql = await readFile(new URL('../drizzle/0007_replays_special.sql', i
 const performanceSql = await readFile(new URL('../drizzle/0008_daily_performance.sql', import.meta.url), 'utf8');
 const optimaSql = await readFile(new URL('../drizzle/0009_special_optima.sql', import.meta.url), 'utf8');
 const anonymousSql = await readFile(new URL('../drizzle/0010_daily_anonymous.sql', import.meta.url), 'utf8');
+const bestMovesSql = await readFile(new URL('../drizzle/0011_weekly_best_moves.sql', import.meta.url), 'utf8');
 const dailyTime = Date.parse('2026-12-24T08:00:00+08:00');
 const password = 'Sample-test-password-39';
 
@@ -37,6 +38,7 @@ function database() {
   sqlite.exec(performanceSql);
   sqlite.exec(optimaSql);
   sqlite.exec(anonymousSql);
+  sqlite.exec(bestMovesSql);
   const DB = { async batch(queries) { return Promise.all(queries.map(query => query.run())); }, prepare(query) {
     const statement = sqlite.prepare(query);
     return { bind(...values) { return {
@@ -815,7 +817,13 @@ test('special puzzle uses a shared board, validates moves and rolls over indepen
   const result = await (await api(alice, body)).json();
   assert.equal(result.result, cells.filter(cell => !cell.active).length);
   assert.equal(result.myRank.rank, 1);
+  assert.deepEqual(result.bestMoves, moves);
+  assert.deepEqual((await (await api(alice)).json()).bestMoves, moves);
+  assert.equal((await (await api(await account(env, '其他选手'))).json()).bestMoves, null);
+  env.sqlite.exec('UPDATE special_scores SET moves=NULL');
+  assert.deepEqual((await (await api(alice, body)).json()).bestMoves, moves);
   const guest = await (await api(null)).json();
+  assert.equal(guest.bestMoves, null);
   assert.equal(guest.myRank, null);
   assert.equal(guest.leaderboard[0].score, result.result);
   assert.equal(guest.leaderboard[0].isMe, 0);
@@ -831,6 +839,9 @@ test('special puzzle uses a shared board, validates moves and rolls over indepen
   const history = (week, body) => dailyApi(request('/api/daily/special?week=' + week, alice, body), env);
   const old = await (await history(puzzle.week)).json();
   assert.equal(old.myRank.score, result.result);
+  assert.deepEqual(old.bestMoves, moves);
+  const practice = await (await history(puzzle.week + '&play=1')).json();
+  assert.equal(practice.board, puzzle.board);
   assert.equal(old.currentWeek, next.week);
   assert.equal(old.board, null);
   assert.equal((await history(puzzle.week, body)).status, 409);
@@ -994,4 +1005,105 @@ test('anonymous daily entries keep ownership, mask all public views and lock the
   privateView(await read('?round=' + roundId));
   privateView(await read('/weekly'));
   assert.equal(env.sqlite.prepare('SELECT nickname FROM daily_attempts WHERE day=? AND user_id=?').get(roundId, id).nickname, '匿名玩家');
+});
+
+test('weekly boards have attainable exact bounds, and only an unplayed future draft can be upgraded', async t => {
+  const { weeklyCandidate } = await import('../server/weekly-board.mjs');
+  const { weeklyJob, scoreSpecial } = await import('../server/special.mjs');
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let candidate;
+  for (let seed = 1; seed <= 50; seed++) {
+    candidate = weeklyCandidate(globalThis.FruitBoxEngine.createSeededRandom(seed));
+    const { board, moves, score } = candidate;
+    assert.ok(score >= 124 && score <= 126);
+    assert.equal(scoreSpecial(board, moves), score);
+    const cheapest = [...board].map(Number).sort((a,b) => a-b);
+    assert.ok(cheapest.slice(0, score + 1).reduce((a,b) => a+b) > 250);
+  }
+  const week = '2026-12-28';
+  const job = data => weeklyJob(env.DB, '2026-12-24', dailyTime, data ? 'POST' : 'GET', data);
+  env.sqlite.prepare('INSERT INTO special_boards VALUES (?,?)').run(week, '5'.repeat(160));
+  env.sqlite.prepare("INSERT INTO special_optima VALUES (?,50,'[]',0)").run(week);
+  assert.equal((await (await job()).json()).refresh, week);
+  const body = { week, refresh: true, ...candidate, excludedFrom: candidate.score + 1 };
+  assert.equal((await job({ ...body, week: '2026-12-21' })).status, 409);
+  assert.equal((await job(body)).status, 200);
+  assert.equal((await job(body)).status, 409);
+  assert.equal((await (await job()).json()).refresh, undefined);
+  assert.equal(env.sqlite.prepare('SELECT board FROM special_boards').get().board, candidate.board);
+  assert.equal(env.sqlite.prepare('SELECT score FROM special_optima').get().score, candidate.score);
+});
+
+test('monthly seasons count best fifteen days, hide anonymous awards and wait for cross-month games', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  let now = Date.parse('2026-12-31T23:59:40+08:00');
+  t.mock.method(Date, 'now', () => now);
+  const player = await account(env, '冠军选手');
+  const hidden = await account(env, '隐秘赢家', '🐼');
+  const read = (path, session) => dailyApi(request('/api/daily/' + path, session), env).then(r => r.json());
+  function insert(day, name, score, anonymous = 0, expires = 90000) {
+    env.sqlite.prepare('INSERT OR IGNORE INTO daily_boards VALUES (?,?)').run(day, '5'.repeat(160));
+    env.sqlite.prepare(`INSERT INTO daily_attempts(day,user_id,nickname,avatar,anonymous,board,score,started_at,expires_at)
+      SELECT ?,id,username,avatar,?,'',?,?,? FROM accounts WHERE username=?`).run(day, anonymous, score, expires - 90000, expires, name);
+  }
+  for (const name of ['冠军选手','隐秘赢家']) {
+    for (let i=1; i<=16; i++) insert('2026-12-' + String(i).padStart(2,'0') + 'T00', name, 100 + i);
+    insert('2026-12-16T12', name, 3, Number(name === '隐秘赢家'));
+  }
+  insert('2026-12-31T12', '冠军选手', 50, 0, now + 60000);
+  const current = await read('season', player);
+  assert.equal(current.leaderboard[0].days, 15);
+  assert.equal(current.mine.score, 15 * 109);
+  assert.equal(Object.keys(current.mine.picks).length, 15);
+  assert.equal(current.mine.picks['2026-12-01'], undefined);
+  assert.deepEqual(current.leaderboard.map(r => r.rank), [1,1]);
+  assert.equal(current.report.rounds, 34);
+  assert.doesNotMatch(JSON.stringify(current), /隐秘赢家|🐼|user_id|breakdown/);
+  now += 30000;
+  const archive = 'season?month=2026-12-01';
+  assert.equal((await read(archive)).settled, false);
+  assert.equal((await read('growth', player)).champion, false);
+  now += 30000;
+  insert('2027-01-01T00', '冠军选手', 80);
+  insert('2027-01-01T00', '隐秘赢家', 75);
+  const old = await read(archive);
+  assert.equal(old.settled, true);
+  assert.equal(old.report.rounds, 35);
+  assert.equal((await read('growth', hidden)).champion, true);
+  const january = await read('season');
+  assert.equal(january.leaderboard[0].seasonTitle, '月度冠军');
+  assert.equal(january.leaderboard[1].seasonTitle, undefined);
+  assert.equal((await read('ranks?round=2027-01-01T00')).leaderboard[0].seasonTitle, '月度冠军');
+  now = Date.parse('2027-03-01T00:00:01+08:00');
+  const login = await accountApi(request('/api/account/login', null, { username: '冠军选手', password }), env);
+  assert.equal((await read('growth', login.headers.get('set-cookie').split(';')[0])).champion, false);
+  assert.equal((await read(archive)).mine, null);
+});
+
+test('growth uses completed games, counts holes once and keeps personal stats private', async t => {
+  const env = database();
+  t.after(() => env.sqlite.close());
+  t.mock.method(Date, 'now', () => dailyTime);
+  const user = await account(env, '进步选手');
+  const read = session => dailyApi(request('/api/daily/growth', session), env);
+  assert.equal((await read()).status, 401);
+  assert.equal((await (await read(user)).json()).speed, null);
+  for (const [day, score, replay] of [
+    ['2026-12-22T00',120,[]], ['2026-12-23T12',6,[[0,3,1,1,29999],[0,4,1,0,30000],[1,2,2,0,60000]]]
+  ]) {
+    env.sqlite.prepare('INSERT INTO daily_boards VALUES (?,?)').run(day,'5'.repeat(160));
+    env.sqlite.prepare(`INSERT INTO daily_attempts(day,user_id,nickname,avatar,anonymous,board,score,started_at,expires_at,replay,revision)
+      SELECT ?,id,username,avatar,1,'',?,0,90000,?,? FROM accounts`).run(day, score, JSON.stringify(replay), replay.length);
+  }
+  const data = await (await read(user)).json();
+  assert.equal(data.streak, 2);
+  assert.equal(data.bestRank, 1);
+  assert.equal(data.speed, 0.7);
+  assert.deepEqual(data.segments, [2,2,2]);
+  assert.equal(data.samples, 1);
+  assert.equal(data.centuries, 1);
+  assert.equal(data.milestones[1].date,'2026-12-22');
+  assert.equal(data.milestones[2].date,null);
 });

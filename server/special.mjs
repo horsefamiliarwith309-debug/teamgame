@@ -1,7 +1,8 @@
 import '../engine.js';
 import { monday } from './records.mjs';
 
-export const moveLimit = 25;
+import { moveLimit, scoreBound } from './weekly-board.mjs';
+export { moveLimit };
 const { BOARD_COLUMNS, BOARD_ROWS, clearSelection, hasAvailableMove } = globalThis.FruitBoxEngine;
 
 function json(data, status = 200) {
@@ -55,13 +56,33 @@ export async function weeklyJob(db, day, now, method, body) {
       const existing = await db.prepare('SELECT 1 FROM special_boards WHERE week=?').bind(week).first();
       if (!existing) tasks.push({ week, board: null });
     }
-    return json({ tasks, current, limit: moveLimit });
+    // Pre-upgrade installations may have staged an easier unpublished board.
+    const staged = await db.prepare(`
+      SELECT week FROM special_optima WHERE week=? AND score NOT BETWEEN 124 AND 126
+        AND NOT EXISTS (SELECT 1 FROM special_scores WHERE week=?)
+    `).bind(next, next).first();
+    return json({ tasks, current, limit: moveLimit, refresh: staged?.week });
   }
   if (method !== 'POST') return json({}, 405);
   const { week, board, moves, score, excludedFrom } = body || {};
   if (!/^\d{4}-\d\d-\d\d$/.test(week || '') || week > next || typeof board !== 'string' ||
       !/^[1-9]{160}$/.test(board) || !Number.isInteger(score) || score < 1 || excludedFrom !== score + 1 ||
       scoreSpecial(board, moves) !== score) return json({ error: '无效的最优解。' }, 400);
+  if (body.refresh) {
+    if (week !== next || score < 124 || score > 126 || scoreBound(board) !== score) return json({}, 409);
+    const [updated] = await db.batch([
+      db.prepare(`UPDATE special_boards SET board=? WHERE week=?
+        AND NOT EXISTS (SELECT 1 FROM special_scores WHERE week=?)
+        AND EXISTS (SELECT 1 FROM special_optima WHERE week=? AND score NOT BETWEEN 124 AND 126)`)
+        .bind(board, week, week, week),
+      db.prepare(`UPDATE special_optima SET score=?, moves=?, solved_at=?
+        WHERE week=? AND score NOT BETWEEN 124 AND 126
+          AND NOT EXISTS (SELECT 1 FROM special_scores WHERE week=?)
+          AND EXISTS (SELECT 1 FROM special_boards WHERE week=? AND board=?)`)
+        .bind(score, JSON.stringify(moves), now, week, week, week, board)
+    ]);
+    return updated.changes ? json({ saved: true }) : json({}, 409);
+  }
   const existing = await db.prepare('SELECT board FROM special_boards WHERE week=?').bind(week).first();
   if (existing ? existing.board !== board : week !== current && week !== next) return json({}, 409);
   // Atomic publish. A first visitor can independently create a board while the solver runs.

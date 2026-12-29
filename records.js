@@ -65,6 +65,89 @@
       note("结算仍有未同步分数 " + (events.gap || 0) + " 次。仅统计登录后成功上报的事件。预览不代表已转发。新增注册和事件从本版上线起记录。"));
   }
 
+  function growthChart(data) {
+    const box = rankText("div", "growth-chart", "");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 310 130");
+    svg.setAttribute("aria-hidden", "true");
+    function add(type, attrs) {
+      const node = document.createElementNS(svg.namespaceURI, type);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      svg.append(node);
+      return node;
+    }
+    const dates = Array.from({ length: 30 }, (_, i) => dateAt(data.from, i));
+    const x = day => 30 + 9.35 * dates.indexOf(day);
+    const y = points => 108 - points * 0.6;
+    for (const n of [0, 100, 160]) {
+      add("line", { x1: 30, x2: 301, y1: y(n), y2: y(n), stroke: "#b4d2e5", "stroke-dasharray": "3 3" });
+      add("text", { x: 2, y: y(n) + 4 }).textContent = n;
+    }
+    const rows = data.daily.slice().reverse();
+    add("polyline", { points: rows.map(r => x(r.date) + "," + y(r.best)).join(" "), fill: "none", stroke: "#217bad", "stroke-width": 2 });
+    for (const row of rows) add("circle", { cx: x(row.date), cy: y(row.best), r: 3, fill: "#217bad" });
+    for (const i of [0, 10, 20, 29]) {
+      add("text", { x: Math.min(289, x(dates[i])), y: 126, "text-anchor": "middle" }).textContent = label(dates[i]);
+    }
+    const focus = add("circle", { r: 5, fill: "#f09b18", stroke: "white", "stroke-width": 1.5 });
+    const output = rankText("strong", "", "");
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = 0;
+    range.max = 29;
+    range.setAttribute("aria-label", "按日期查看最高分");
+    range.value = rows.length ? dates.indexOf(rows.at(-1).date) : 29;
+    range.oninput = () => {
+      const day = dates[range.value];
+      const row = rows.find(item => item.date === day);
+      focus.setAttribute("cx", x(day));
+      focus.setAttribute("cy", row ? y(row.best) : -10);
+      output.textContent = label(day) + " · " + (row ? row.best + " 分" : "未参赛");
+      range.setAttribute("aria-valuetext", output.textContent);
+    };
+    range.oninput();
+    box.append(output, svg, range);
+    return box;
+  }
+
+  async function showGrowth(panel) {
+    const pending = note("正在读取成长记录…");
+    panel.append(pending);
+    try {
+      const data = await apiRequest("/api/daily/growth");
+      if (!pending.isConnected) return;
+      const { games, centuries, streak, speed, bestRank, segments, samples, champion } = data;
+      if (champion) panel.append(rankText("p", "season-medal", "🏆 月度冠军 · 本月有效"));
+      panel.append(metrics([["连续参赛", streak + " 天"], ["历史最佳名次", bestRank ? "第 " + bestRank + " 名" : "—"],
+        ["平均速度", speed == null ? "—" : speed + " 格/秒"]]),
+        note(games ? "近 " + games + " 场有 " + centuries + " 场达 100 分，达标率 " + Math.round(centuries * 100 / games) + "%。名次按已结束场次统计。" : "完成每日挑战后，这里会记录你的进步。"),
+        rankText("h3", "", "近 30 天 · 每日最高分"), growthChart(data),
+        rankText("h3", "", "哪段时间得分最多？"));
+      if (samples) {
+        const peak = Math.max(...segments);
+        for (const [i, n] of segments.entries()) {
+          const bar = document.createElement("progress");
+          bar.value = n;
+          bar.max = peak || 1;
+          const row = rankText("div", "record-line", "");
+          row.append(rankText("span", "", ["前", "中", "后"][i] + " 30 秒"), bar, rankText("strong", "", n + " 分"));
+          if (n === peak) row.classList.add("peak-segment");
+          panel.append(row);
+        }
+        panel.append(note("分段为近 30 天 " + samples + " 场有效录像的平均得分，按服务器确认时间统计。"));
+      } else panel.append(note("有完整消除录像后即可查看分段表现。"));
+      panel.append(note("速度按近 30 天每日挑战总得分和总用时计算。"), rankText("h3", "", "首次达成"));
+      for (const row of data.milestones) {
+        const line = rankText("div", "record-line", "");
+        line.append(rankText("span", "", (row.date ? "🏅 " : "") + row.score + " 分"), rankText("strong", "", row.date || "未达成"));
+        panel.append(line);
+      }
+      pending.remove();
+    } catch {
+      if (pending.isConnected) pending.replaceWith(action("重新加载成长记录", () => { panel.replaceChildren(); showGrowth(panel); }));
+    }
+  }
+
   function showPersonal({ account, today, daily, practice, achievements }) {
     const tabs = rankText("div", "rank-switcher personal-tabs", "");
     const panel = document.createElement("div");
@@ -126,6 +209,7 @@
       panel.replaceChildren();
       const titles = button === tabs.lastChild;
       if (titles && account) return showTitles();
+      if (account && button === tabs.children[2]) return showGrowth(panel);
       const data = challenge || titles ? daily : practice;
       if (!data) {
         panel.append(note(titles ? "登录后可解锁成就，佩戴称号上榜。" : "登录后可查看每日挑战成绩和累计夺冠次数。"));
@@ -158,7 +242,7 @@
         panel.append(line);
       }
     }
-    for (const name of ["每日挑战", "自由练习", "成就称号"]) {
+    for (const name of ["每日挑战", "自由练习", ...(account ? ["成长"] : []), "成就称号"]) {
       const button = rankText("button", "", name);
       button.onclick = () => select(button, button === tabs.firstChild);
       tabs.append(button);
@@ -166,25 +250,46 @@
     tabs.children[account ? 0 : 1].click();
   }
 
-  function showWeekly(data) {
-    const { week, weeks, settled, leaderboard, total, mine } = data;
-    const picker = document.createElement("select");
-    picker.setAttribute("aria-label", "选择周次");
-    for (const start of weeks) {
-      picker.add(new Option((start === weeks[0] ? "本周 · " : "") + start + " 至 " + dateAt(start, 6), start));
+  function showStandings(data) {
+    const monthly = !!data.month;
+    const { settled, leaderboard, total, mine } = data;
+    const startDate = data.month || data.week;
+    const periods = data.months || data.weeks;
+    const view = monthly ? "season" : "weekly";
+    const tabs = rankText("div", "rank-switcher period-tabs", "");
+    for (const [key, label] of [["weekly", "本周累计"], ["season", "月度赛季"]]) {
+      const button = action(label, () => open(key), "");
+      button.setAttribute("aria-pressed", key === view);
+      tabs.append(button);
     }
-    picker.value = week;
-    picker.onchange = () => open("weekly", picker.value);
-    content.append(picker, note("北京时间周一开赛。每日挑战取当天最高分，累计最好的 5 天。同分比较单日最高，仍相同则并列。"));
+    content.append(tabs);
+    const picker = document.createElement("select");
+    picker.setAttribute("aria-label", monthly ? "选择赛季" : "选择周次");
+    for (const start of periods) {
+      const label = monthly ? (start === periods[0] ? "本月 · " : "") + start.slice(0, 7) + " 赛季"
+        : (start === periods[0] ? "本周 · " : "") + start + " 至 " + dateAt(start, 6);
+      picker.add(new Option(label, start));
+    }
+    picker.value = startDate;
+    picker.onchange = () => open(view, picker.value);
+    content.append(picker, note(monthly
+      ? "北京时间每月 1 日开赛。取每日挑战最高的 " + data.limit + " 天。总分相同比单日最高，仍相同则并列。冠军下月获限时称号，匿名参赛者仅自己可见。"
+      : "北京时间周一开赛。每日挑战取当天最高分，累计最好的 5 天。同分比较单日最高，仍相同则并列。"));
     if (total) {
-      const report = rankText("button", "daily-action weekly-report", "查看团队周报");
-      report.onclick = () => showTeamReport(data, dateAt(week, 6));
+      const report = rankText("button", "daily-action weekly-report", monthly ? (settled ? "查看赛季战报" : "预览赛季战报") : "查看团队周报");
+      report.onclick = () => showTeamReport(data, data.end || dateAt(startDate, 6));
       content.append(report);
     }
     if (mine) {
       const hero = rankText("section", "week-me", "");
       hero.append(rankText("strong", "", `我排第 ${mine.rank} 名 · ${mine.score} 分`),
-        rankText("span", "", `已计 ${Object.keys(mine.picks).length}/5 天`), chart(week, mine.picks));
+        rankText("span", "", "已计 " + Object.keys(mine.picks).length + "/" + (data.limit || 5) + " 天"));
+      if (monthly) {
+        const days = rankText("details", "season-picks", "");
+        days.append(rankText("summary", "", "查看计分日"));
+        for (const [day, points] of Object.entries(mine.picks).sort()) days.append(rankText("span", "", label(day) + " · " + points + " 分"));
+        hero.append(days);
+      } else hero.append(chart(startDate, mine.picks));
       content.append(hero);
       if (mine.goal) content.append(note(goalText(mine.goal) + "，按当前排名估算。"));
     }
@@ -198,13 +303,13 @@
       list.append(entry);
     }
     leaderboard.forEach(addRow);
-    content.append(leaderboard.length ? list : note("本周还没有得分，完成每日挑战即可上榜。"));
+    content.append(leaderboard.length ? list : note("本期还没有得分，完成每日挑战即可上榜。"));
     if (total > leaderboard.length) {
       const more = action("加载更多名次", async () => {
         more.disabled = true;
         try {
-          const page = await apiRequest("/api/daily/weekly?week=" + week + "&offset=" + list.childElementCount);
-          if (page.week !== week || !list.isConnected) return;
+          const page = await apiRequest("/api/daily/" + view + (monthly ? "?month=" : "?week=") + startDate + "&offset=" + list.childElementCount);
+          if ((page.month || page.week) !== startDate || !list.isConnected) return;
           page.leaderboard.forEach(addRow);
           more.hidden = list.childElementCount >= page.total || !page.leaderboard.length;
           more.textContent = "加载更多名次";
@@ -217,16 +322,16 @@
 
   async function open(view, week, titles = false) {
     const id = ++generation;
-    title.textContent = { weekly: "本周累计", personal: "我的战绩", overview: "运营数据概览" }[view];
+    title.textContent = { weekly: "本周累计", season: "月度赛季", personal: "我的战绩", overview: "运营数据概览" }[view];
     content.replaceChildren(note("正在加载…"));
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
     try {
-      const result = await apiRequest(view === "overview" ? "/api/admin/overview" : "/api/daily/" + view + (week ? "?week=" + week : ""));
+      const result = await apiRequest(view === "overview" ? "/api/admin/overview" : "/api/daily/" + view + (week ? (view === "season" ? "?month=" : "?week=") + week : ""));
       if (id !== generation) return;
       content.replaceChildren();
       if (view === "overview") showOverview(result);
-      else if (view === "weekly") showWeekly(result);
+      else if (view === "weekly" || view === "season") showStandings(result);
       else {
         showPersonal(result);
         if (titles) content.querySelector(".personal-tabs").lastChild.click();
@@ -248,5 +353,7 @@
   }
   document.querySelector("#titles-open").onclick = () => open("personal", null, true);
   const week = initialPage.get("week");
-  if (!initialPage.has("daily") && /^\d{4}-\d{2}-\d{2}$/.test(week)) open("weekly", week);
+  const month = initialPage.get("month");
+  if (!initialPage.has("daily") && /^\d{4}-\d{2}-01$/.test(month)) open("season", month);
+  else if (!initialPage.has("daily") && /^\d{4}-\d{2}-\d{2}$/.test(week)) open("weekly", week);
 })();
