@@ -46,9 +46,10 @@ function openClean() {
     action("继续上次挑战", () => start(true)), action("放弃进度，开新图", () => start(false), "text-button"));
 }
 // Rebuild snapshots from verified moves so a reload also preserves undo and replay.
-function restoreMoves(moves) {
+function restoreCleanMoves(moves) {
+  if (mode !== "clean") return;
   for (const move of moves) {
-    if (!Array.isArray(move) || move.length !== (mode === "special" ? 4 : 5) || !move.every(Number.isInteger)) break;
+    if (!Array.isArray(move) || move.length !== 5 || !move.every(Number.isInteger)) break;
     const [top, right, bottom, left, peak] = move;
     if (top < 0 || left < 0 || bottom > BOARD_ROWS || right > BOARD_COLUMNS || top >= bottom || left >= right) break;
     const rect = { top, right, bottom, left };
@@ -73,7 +74,7 @@ function undoClean() {
   lastClearAt = null;
   localFrames = [];
   extraMoves = [];
-  restoreMoves(moves);
+  restoreCleanMoves(moves);
   saveClean();
   setStatus("playing");
   renderBoard();

@@ -64,10 +64,10 @@ document.querySelector("#special-open").onclick = openSpecial;
 function percentOfOptimum(points, optimum) {
   return (points * 100 / optimum).toFixed(1).replace(/\.0$/, "") + "%";
 }
-function startSpecial(data, prefix = null) {
+function startSpecial(data) {
   extraDialog.close();
   weeklyGame = data;
-  beginRound(false, "special", prefix);
+  beginRound(false, "special");
 }
 async function openSpecial(week) {
   const query = typeof week === "string" ? "?play=1&week=" + encodeURIComponent(week) : "";
@@ -132,15 +132,15 @@ async function openSpecial(week) {
       if (data.optimum != null) extraBody.append(action("最优解复盘", () => reviewSpecial(data.week), "text-button special-review"));
       extraBody.append(caption("本期已结束，以下为最终排行。"));
     }
-    else extraBody.append(caption("北京时间周一零点换图并开放上期最优解。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可重试，登录后保存最佳解法，同分并列。"), start);
+    else extraBody.append(caption("北京时间周一零点换图并开放上期最优解。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。每次重试从原图开始，登录后保存最佳解法，同分并列。"), start);
     if (!past && !data.username) extraBody.append(action("先登录再挑战", () => {
       extraDialog.close();
       openPracticeLogin(true);
     }, "text-button"));
     if (data.bestMoves && data.myRank) {
-      extraBody.append(action("复盘我的最佳 · 可从任一步继续", () => {
+      extraBody.append(action("复盘我的最佳", () => {
         const film = { board: data.board, moves: data.bestMoves, score: data.myRank.score };
-        showFilm(filmFrames(film), "我的最佳 · " + film.score + " 分", film.score, data.week, false, data);
+        showFilm(filmFrames(film), "我的最佳 · " + film.score + " 分", film.score, data.week);
       }, "text-button special-review"));
     } else if (data.myRank && !past) {
       extraBody.append(caption("旧成绩没有录像，追平或超过最佳即可保存解法。"));
@@ -352,7 +352,7 @@ function logSelection(inspected) {
   }
 }
 
-function showFilm(frames, label, finalScore, specialWeek = null, anonymous = false, personalPuzzle = null) {
+function showFilm(frames, label, finalScore, specialWeek = null, anonymous = false) {
   panel(label);
   if (!frames.length) return extraBody.append(caption("本局没有可回看的操作。"));
   const board = rankText("div", "film-grid", "");
@@ -393,15 +393,14 @@ function showFilm(frames, label, finalScore, specialWeek = null, anonymous = fal
   const misses = frames.flatMap((f, i) => f.sum !== 10 ? [i] : []);
   const jump = action("下个失误", () => seek(misses.find(i => i > index) ?? misses[0]), "text-button");
   jump.hidden = !misses.length;
-  const train = action("从这一步重玩", () => { stop(); trainFrom(frames[index].board, anonymous); });
   controls.append(prev, play, next);
   const tools = rankText("div", "film-tools", "");
-  const back = action("返回本期排行", () => openSpecial(specialWeek), "text-button");
-  tools.append(speed, jump, specialWeek ? back : train);
-  if (personalPuzzle) tools.append(action("从这步继续", () => {
-    stop();
-    startSpecial(personalPuzzle, personalPuzzle.bestMoves.slice(0, index));
-  }));
+  tools.append(speed, jump);
+  if (specialWeek) {
+    tools.append(action("返回本期排行", () => openSpecial(specialWeek), "text-button"));
+  } else {
+    tools.append(action("从这一步重玩", () => { stop(); trainFrom(frames[index].board, anonymous); }));
+  }
   extraBody.append(info, board, slider, controls, tools, caption("最终 " + finalScore + " 分" + (specialWeek ? " · 高亮格为本步消除的数字" : " · 从操作前的棋盘重练 90 秒，不计榜")));
   function stop() {
     clearTimeout(filmTimer);
@@ -485,7 +484,8 @@ async function reviewDaily(champion) {
 }
 document.querySelector("#my-review").onclick = () => reviewDaily(false);
 document.querySelector("#champion-review").onclick = () => reviewDaily(true);
-document.querySelector("#local-review").onclick = () => showFilm(localFrames, "本局复盘", score, null, isAnonymousReplay());
+document.querySelector("#local-review").onclick = () =>
+  showFilm(localFrames, "本局复盘", score, mode === "special" ? weeklyGame.week : null, isAnonymousReplay());
 
 const learn = document.querySelector("#learn");
 learn.onclick = () => {

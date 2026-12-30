@@ -671,9 +671,8 @@ function beginRound(replay = false, variant = null, resume = null) {
   practiceClears = 0;
   combo = maxCombo = 0;
   lastClearAt = null;
-  if (variant === "special" && resume) restoreMoves(resume);
   if (variant === "clean") {
-    if (resume) restoreMoves(resume);
+    if (resume) restoreCleanMoves(resume);
     saveClean();
   }
   remainingMs = extraModes[mode]?.ms ?? ROUND_MS;
@@ -687,7 +686,7 @@ function beginRound(replay = false, variant = null, resume = null) {
   renderBoard();
   renderTimer();
   setFeedback("拖动框选数字，凑成 10 就能消除。");
-  if (resume && !hasAvailableMove(game.board)) setStatus(score === TOTAL_APPLES ? "complete" : "blocked");
+  if (variant === "clean" && resume && !hasAvailableMove(game.board)) setStatus(score === TOTAL_APPLES ? "complete" : "blocked");
   else prepareRound(Number.isFinite(deadline) ? Math.max(0, deadline - remainingMs - Date.now()) : READY_MS);
   window.scrollTo(0, 0);
 }
