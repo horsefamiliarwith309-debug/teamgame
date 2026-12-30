@@ -509,8 +509,8 @@ function setStatus(nextStatus) {
   practiceRecordsPanel.hidden = status !== "practice-records";
   roundView.hidden = !lobby.hidden || !dailyPanel.hidden || !practiceRecordsPanel.hidden;
   const playing = status === "playing";
-  undoButton.hidden = !["clean", "special"].includes(mode) || !playing;
-  undoButton.disabled = !practiceClears;
+  undoButton.hidden = mode !== "clean" || !playing;
+  undoButton.disabled = undoButton.hidden || !practiceClears;
   // Expose the result controls before any work on the game grid.
   const finished = isResult(status);
   overlayAction.hidden = false;
@@ -589,7 +589,7 @@ function renderTimer() {
   }
   timerElement.hidden = untimed;
   if (untimed) {
-    undoButton.disabled = !practiceClears;
+    if (mode === "clean") undoButton.disabled = !practiceClears;
     info.textContent = mode === "special" ? strategyText() : "已用 " + practiceClears + " 步 · 剩余 " + (TOTAL_APPLES - score) + " 格";
     sprint.hidden = true;
     delete timerElement.dataset.seconds;

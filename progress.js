@@ -63,24 +63,24 @@ function restoreMoves(moves) {
     maxCombo = Math.max(maxCombo, Math.min(peak ?? 0, practiceClears));
   }
 }
-function undoMove() {
-  if (!["clean", "special"].includes(mode) || !["playing", "blocked", "steps"].includes(status) || !extraMoves.length) return;
+function undoClean() {
+  if (mode !== "clean" || !["playing", "blocked"].includes(status) || !extraMoves.length) return;
   cancelDrag();
   keyboardRange = null;
   const moves = extraMoves.slice(0, -1);
-  game = mode === "special" ? { board: decodeCells(weeklyGame.board) } : cleanBoard;
+  game = cleanBoard;
   score = practiceClears = combo = maxCombo = 0;
   lastClearAt = null;
   localFrames = [];
   extraMoves = [];
   restoreMoves(moves);
-  if (mode === "clean") saveClean();
+  saveClean();
   setStatus("playing");
   renderBoard();
   renderTimer();
   setFeedback("已撤销上一步。");
 }
-undoButton.onclick = undoMove;
+undoButton.onclick = undoClean;
 
 const bonus = document.querySelector("#bonus");
 const bonuses = [2000, 1800, 1500, 1200, 1000];
@@ -231,7 +231,6 @@ function retryWeekly() {
 function finishWeekly() {
   const { week, username, past, optimum } = weeklyGame;
   if (optimum) practiceResultRecords.append(caption(score === optimum ? "已达本期最高分" : "距本期最高还差 " + (optimum - score) + " 分"));
-  if (extraMoves.length) practiceResultRecords.append(action("撤销上一步", undoMove, "text-button"));
   if (past) {
     practiceResultRecords.append(action("返回本期排行", () => openSpecial(week), "text-button"));
     return showPracticeSync("local", "往期试玩，不计入排名。");

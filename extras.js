@@ -132,7 +132,7 @@ async function openSpecial(week) {
       if (data.optimum != null) extraBody.append(action("最优解复盘", () => reviewSpecial(data.week), "text-button special-review"));
       extraBody.append(caption("本期已结束，以下为最终排行。"));
     }
-    else extraBody.append(caption("北京时间周一零点换图并开放上期最优解。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可撤销或重试，登录后保存最佳解法，同分并列。"), start);
+    else extraBody.append(caption("北京时间周一零点换图并开放上期最优解。不限时，最多成功消除 " + data.limit + " 次，每格 1 分。可重试，登录后保存最佳解法，同分并列。"), start);
     if (!past && !data.username) extraBody.append(action("先登录再挑战", () => {
       extraDialog.close();
       openPracticeLogin(true);
@@ -193,7 +193,7 @@ function finishExtra() {
         summary.highlight = "✦ 最少步数新纪录";
       }
       writeLocal("arcade-clean-stats", JSON.stringify(stats));
-    } else results.append(action("撤销上一步", undoMove, "text-button"));
+    } else results.append(action("撤销上一步", undoClean, "text-button"));
     summary.metric = ["最少步数", stats.best ? stats.best + " 步" : "—"];
     results.append(caption("本局 " + practiceClears + " 步 · 累计全清 " + stats.count + " 次"),
       action("换一张新图", () => { cleanBoard = null; restartLocal(); }, "text-button"));
