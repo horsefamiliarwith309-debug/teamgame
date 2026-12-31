@@ -2,6 +2,9 @@
   const dialog = document.querySelector("#records-dialog");
   const content = document.querySelector("#records-content");
   const title = document.querySelector("#records-title");
+  const center = document.querySelector("#center-tools");
+  const login = document.querySelector("#center-login");
+  login.onclick = () => { dialog.close(); openPracticeLogin("personal"); };
   let generation = 0;
 
   function dateAt(day, offset) {
@@ -156,7 +159,13 @@
       player.textContent = account ? [account.avatar, account.username, account.title].filter(Boolean).join("  ") : "本机练习纪录";
     }
     updateName();
-    content.append(player, tabs, panel);
+    center.querySelector(".player-name")?.remove();
+    center.prepend(player);
+    center.hidden = false;
+    center.querySelector("span").textContent = "";
+    login.hidden = Boolean(account);
+    accountLogout.hidden = !account;
+    content.append(tabs, panel);
     if (!account) {
       const recent = Object.entries(guestPracticeDays()).sort().reverse().map(([day, score]) => ({ day, score }));
       const values = recent.filter(row => row.day >= dateAt(today, -6));
@@ -165,6 +174,7 @@
     }
     function showTitles() {
       markTitlesRead(account.username, achievements);
+      tabs.lastChild.classList.remove("unread");
       const unlocked = achievements.filter(a => a.earned).length;
       const message = note("已解锁 " + unlocked + " / " + achievements.length + " · 点已佩戴的称号可卸下");
       const list = rankText("div", "achievements", "");
@@ -213,9 +223,6 @@
       const data = challenge || titles ? daily : practice;
       if (!data) {
         panel.append(note(titles ? "登录后可解锁成就，佩戴称号上榜。" : "登录后可查看每日挑战成绩和累计夺冠次数。"));
-        const login = rankText("button", "daily-action", "前往登录");
-        login.onclick = () => { dialog.close(); openDaily(); };
-        panel.append(login);
         return;
       }
       const stats = [["历史最高", data.best ?? "—"], [challenge ? "近7日场均" : "7日均值", data.average],
@@ -235,7 +242,15 @@
       }
       panel.append(rankText("h3", "", challenge ? "最近挑战" : "练习日最佳"));
       for (const row of data.recent) {
-        const line = rankText("div", "record-line", "");
+        const line = rankText(challenge ? "button" : "div", "record-line", "");
+        if (challenge) {
+          line.type = "button";
+          line.onclick = () => {
+            dialog.close();
+            openDaily({ roundId: row.roundId });
+            window.scrollTo(0, 0);
+          };
+        }
         line.append(rankText("span", "", challenge ? roundLabel(row.roundId, row.roundId.length === 10) + (row.anonymous ? " · 匿名" : "") : row.day));
         if (challenge) line.append(rankText("small", "", row.combo ? row.combo + " 连击" : "—"));
         line.append(rankText("strong", "", row.score + " 分"));
@@ -246,6 +261,10 @@
       const button = rankText("button", "", name);
       button.onclick = () => select(button, button === tabs.firstChild);
       tabs.append(button);
+    }
+    if (account) {
+      titleNotice({ account, achievements });
+      tabs.lastChild.classList.toggle("unread", titleEntry.classList.contains("unread"));
     }
     tabs.children[account ? 0 : 1].click();
   }
@@ -282,7 +301,7 @@
     }
     if (mine) {
       const hero = rankText("section", "week-me", "");
-      hero.append(rankText("strong", "", `我排第 ${mine.rank} 名 · ${mine.score} 分`),
+      hero.append(rankText("strong", "", "计分明细"),
         rankText("span", "", "已计 " + Object.keys(mine.picks).length + "/" + (data.limit || 5) + " 天"));
       if (monthly) {
         const days = rankText("details", "season-picks", "");
@@ -295,6 +314,7 @@
     }
     content.append(rankText("h3", "", (settled ? "最终排名" : "实时排名") + " · " + total + " 人"));
     const list = rankText("ol", "rank-list", "");
+    if (mine) content.append(rankText("div", "pinned-rank", rankLabel(mine)));
     function addRow(row) {
       const entry = rankEntry(row, false, true);
       if (row.rank === 1) entry.querySelector(".rank-place").textContent = "🥇";
@@ -320,9 +340,10 @@
     }
   }
 
-  async function open(view, week, titles = false) {
+  async function open(view, week) {
     const id = ++generation;
-    title.textContent = { weekly: "本周累计", season: "月度赛季", personal: "我的战绩", overview: "运营数据概览" }[view];
+    center.hidden = true;
+    title.textContent = { weekly: "本周累计", season: "月度赛季", personal: "个人中心", overview: "运营数据概览" }[view];
     content.replaceChildren(note("正在加载…"));
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
@@ -332,10 +353,7 @@
       content.replaceChildren();
       if (view === "overview") showOverview(result);
       else if (view === "weekly" || view === "season") showStandings(result);
-      else {
-        showPersonal(result);
-        if (titles) content.querySelector(".personal-tabs").lastChild.click();
-      }
+      else showPersonal(result);
     } catch {
       if (id !== generation) return;
       if (view === "personal" && !practiceRecords?.account) {
@@ -351,7 +369,6 @@
   for (const button of document.querySelectorAll("[data-record]")) {
     button.onclick = () => open(button.dataset.record);
   }
-  document.querySelector("#titles-open").onclick = () => open("personal", null, true);
   const week = initialPage.get("week");
   const month = initialPage.get("month");
   if (!initialPage.has("daily") && /^\d{4}-\d{2}-01$/.test(month)) open("season", month);

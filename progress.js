@@ -150,7 +150,13 @@ function renderTargets(data) {
   box.hidden = dailyStart.hidden;
   box.replaceChildren();
   if (box.hidden) return;
-  if (data.previousBest != null) box.append(rankText("strong", "", "我的历史最佳 " + data.previousBest + " 分"));
+  box.open = false;
+  const summary = document.createElement("summary");
+  function describe() {
+    summary.textContent = data.target?.name ? "指定对手 · " + data.target.name + " · " + data.target.score + " 分"
+      : data.previousBest != null ? "指定对手 · 我的最佳 " + data.previousBest + " 分" : "指定对手";
+  }
+  describe();
   const search = document.createElement("input");
   search.type = "search";
   search.maxLength = 16;
@@ -195,15 +201,16 @@ function renderTargets(data) {
   select.onchange = () => {
     writeLocal("opponent:" + data.account.username, select.value || null);
     selectTarget(data);
+    describe();
   };
-  box.append(search, note, select);
+  box.append(summary, search, note, select);
 }
-function appendComparison(data) {
+function appendComparison(data, container) {
   if (data.excluded) return;
   const compare = (name, points) => {
     const diff = data.attempt.score - points;
     const delta = diff === 0 ? "持平" : diff > 0 ? "高 " + diff + " 分" : "低 " + -diff + " 分";
-    dailySummaryContent.append(rankText("p", "rank-goal", name + " " + points + " 分 · " + delta));
+    container.append(rankText("p", "rank-goal", name + " " + points + " 分 · " + delta));
   };
   if (data.previousBest != null) compare("此前最佳", data.previousBest);
   if (data.target?.name) compare(data.target.name + (data.target.current ? " 本场" : " 历史最佳"), data.target.score);

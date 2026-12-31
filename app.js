@@ -904,14 +904,14 @@ function renderPracticeBoard(today, history) {
   switcher.className = "rank-switcher practice-switcher";
   switcher.setAttribute("role", "group");
   switcher.setAttribute("aria-label", "练习排行");
-  const info = rankText("p", "rank-goal", "");
+  const info = rankText("p", "pinned-rank", "");
   info.setAttribute("aria-live", "polite");
   const list = document.createElement("ol");
   list.className = "rank-list practice-ranks";
   function selectBoard(button, board) {
     for (const option of switcher.children) option.setAttribute("aria-pressed", String(option === button));
     const labels = [];
-    if (board?.myRank) labels.push(`我排第 ${board.myRank.rank} 名`);
+    if (board?.myRank) labels.push(rankLabel(board.myRank));
     if (board?.total > 50) labels.push(`展示前 50 名 · 共 ${board.total} 人`);
     info.textContent = labels.join(" · ");
     info.hidden = !labels.length;
@@ -1108,8 +1108,15 @@ function rankEntry(entry, onPodium, daily = rankBoard === "today") {
   return row;
 }
 
+function rankLabel(row) {
+  return "我的排名 · 第 " + row.rank + " 名　" + row.score + " 分";
+}
+
 function renderRanks(error) {
   const daily = rankBoard === "today";
+  const pinned = document.querySelector("#my-daily-rank");
+  pinned.hidden = !daily || !dailyData?.myRank;
+  if (!pinned.hidden) pinned.textContent = rankLabel(dailyData.myRank);
   document.querySelector("#champion-review").hidden = !daily || !dailyData?.canWatch;
   const entries = (daily ? dailyData?.leaderboard : honors?.[rankBoard]) ?? [];
   const roundHeading = selectedPastRound() ? "往期排行" : "本轮排行";
@@ -1187,9 +1194,9 @@ function renderDailyPanel(data) {
   dailyDate.textContent = roundLabel(roundId, past?.reset);
   dailyDate.dateTime = day;
   accountForm.hidden = Boolean(account);
-  dailyAccount.hidden = false;
   managePlayers.hidden = !account?.isAdmin;
-  accountLogout.hidden = !account;
+  document.querySelector("#daily-center").hidden = !account || attempt?.status === "finished";
+  dailyAccount.hidden = !!account && attempt?.status === "finished" && !account.isAdmin;
   dailyStart.hidden = Boolean(past) || !account || Boolean(attempt);
   document.querySelector("#daily-privacy").hidden = dailyStart.hidden;
   if (!dailyStart.hidden) {
@@ -1199,6 +1206,7 @@ function renderDailyPanel(data) {
   dailyResume.hidden = attempt?.status !== "playing" || roundId.length === 10;
   dailySummary.hidden = attempt?.status !== "finished";
   document.querySelector("#my-review").hidden = !data.canReview && !dailyErrors(attempt).length;
+  document.querySelector("#compare-review").hidden = !data.canReview || !data.canWatch || myRank?.rank === 1;
   document.querySelector("#replay-start").hidden = !data.replayBoard;
   const goal = document.querySelector("#daily-goal");
   goal.hidden = dailyStart.hidden || !data.goal;
@@ -1209,19 +1217,22 @@ function renderDailyPanel(data) {
     dailyStatus.textContent = data.excluded ? "本场成绩已从排行榜中移除" : past ? "往期战绩" : myRank ? "成绩已计入本轮排行" : "本轮已完赛";
     dailyResultTitle.textContent = attempt.score === TOTAL_APPLES ? "全部清除！" : attempt.blocked ? "已无可消除组合" : "本局结算";
     renderSummary(dailySummaryContent, {
-      score: attempt.score, clears: attempt.revision, peak: attempt.maxCombo || (attempt.revision ? null : 0),
-      metric: [past ? "往期名次" : "本轮名次", myRank ? `第 ${myRank.rank} 名` : data.excluded || past ? "未上榜" : "更新中"],
-      highlight: myRank?.rank === 1 ? past ? "🏆 第 1 名" : "🏆 暂居榜首" : ""
+      score: attempt.score, clears: attempt.revision, peak: attempt.maxCombo || (attempt.revision ? null : 0)
     });
-    appendComparison(data);
-    if (myRank && data.priorRank) dailySummaryContent.append(caption(rankChange(data.priorRank, myRank.rank, "上场")));
+    const details = document.querySelector("#daily-detail-body");
+    document.querySelector("#daily-details").open = false;
+    details.replaceChildren(dailySummaryContent.querySelector(".summary-progress"), dailySummaryContent.querySelector(".summary-stats"));
+    const rank = myRank ? "第 " + myRank.rank + " 名" : data.excluded || past ? "未上榜" : "更新中";
+    dailySummaryContent.querySelector(".summary-score").append(rankText("b", "summary-place", (myRank?.rank === 1 ? "🏆 " : "") + rank));
+    appendComparison(data, details);
+    if (myRank && data.priorRank) details.append(caption(rankChange(data.priorRank, myRank.rank, "上场")));
     if (myRank?.rank > 1 && myRank.aheadScore != null) {
       const gap = myRank.aheadScore - myRank.score;
       const target = `第 ${myRank.rank - 1} 名`;
       const message = gap > 0 ? `距${target}还差 ${gap} 分`
         : myRank.aheadMs < myRank.elapsedMs ? `与${target}同分，对方更早达成该分数`
         : `与${target}同分且同速，按开局顺序和账号排序`;
-      dailySummaryContent.append(rankText("p", "rank-goal", message));
+      details.append(rankText("p", "rank-goal", message));
     }
   } else if (attempt) {
     dailyStatus.textContent = "本局进行中，倒计时仍在继续。";
@@ -1652,9 +1663,9 @@ function showPasswordChange(active) {
   changePasswordFields.hidden = !active;
   newPassword.required = confirmPassword.required = active;
   newPassword.value = confirmPassword.value = "";
-  const action = practiceLoginDialog.open ? (loginForWeekly ? "参加每周挑战" : "开始练习") : "登录";
+  const action = practiceLoginDialog.open && !loginForCenter ? (loginForWeekly ? "参加每周挑战" : "开始练习") : "登录";
   accountSubmit.textContent = active ? "设置新密码并" + action
-    : registering ? "注册并" + action : practiceLoginDialog.open ? "登录并" + action : "登录";
+    : registering ? "注册并" + action : practiceLoginDialog.open && !loginForCenter ? "登录并" + action : "登录";
 }
 
 function showRegistration(active) {
@@ -1666,11 +1677,12 @@ function showRegistration(active) {
   accountToggle.textContent = registering ? "返回登录" : "注册账号";
 }
 
-let loginForWeekly = false;
-function openPracticeLogin(weekly = false) {
+let loginForWeekly = false, loginForCenter = false;
+function openPracticeLogin(destination) {
   if (accountSubmit.disabled || practiceLoginDialog.open) return;
-  loginForWeekly = weekly === true;
-  document.querySelector("#practice-login-title").textContent = loginForWeekly ? "登录参加每周挑战" : "登录后开始练习";
+  loginForWeekly = destination === true;
+  loginForCenter = destination === "personal";
+  document.querySelector("#practice-login-title").textContent = loginForCenter ? "登录个人中心" : loginForWeekly ? "登录参加每周挑战" : "登录后开始练习";
   practiceLoginStatus.textContent = "";
   practiceLoginBody.append(accountForm);
   accountForm.hidden = false;
@@ -1729,7 +1741,11 @@ accountForm.addEventListener("submit", async (event) => {
     if (!isCurrent()) return;
     if (fromPractice) {
       practiceLoginDialog.close();
-      if (loginForWeekly) openSpecial();
+      if (loginForCenter) {
+        if (status === "daily-menu") openDaily({ roundId: selectedPastRound() });
+        else refreshLobby(true);
+        document.querySelector("#personal-open").click();
+      } else if (loginForWeekly) openSpecial();
       else beginRound();
     } else {
       openDaily({ roundId: selectedPastRound() });
@@ -1741,15 +1757,21 @@ accountForm.addEventListener("submit", async (event) => {
 accountLogout.addEventListener("click", async () => {
   const requestId = ++panelRequest;
   accountLogout.disabled = true;
+  const dialog = document.querySelector("#records-dialog");
+  const message = document.querySelector("#center-tools span");
+  message.textContent = "";
   try {
     await apiRequest("/api/account/logout", {});
     practiceRecords = null;
     practiceRecordsRequest = null;
     updatePracticeBest();
     loadPracticeRecords();
-    if (requestId === panelRequest) openDaily({ roundId: selectedPastRound() });
+    if (requestId !== panelRequest) return;
+    dialog.close();
+    if (status === "daily-menu") openDaily({ roundId: selectedPastRound() });
+    else goHome();
   } catch {
-    if (requestId === panelRequest) dailyStatus.textContent = "暂时无法退出，请重试。";
+    if (requestId === panelRequest) message.textContent = "暂时无法退出，请重试。";
   } finally { accountLogout.disabled = false; }
 });
 dailyStart.addEventListener("click", async () => {

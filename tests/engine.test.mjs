@@ -88,3 +88,21 @@ for (const id of [0, 9, 150, 159]) Object.assign(sparse[id], { active: true, val
 assert.equal(hasAvailableMove(sparse), true);
 sparse[0].value = 8;
 assert.equal(hasAvailableMove(sparse), false);
+
+// Synchronize by elapsed time, including batches and a player who finishes early.
+const { comparisonTimeline } = globalThis.FruitBoxEngine;
+const firstClear = { at: 1000, board: "555555", marks: [0, 1] };
+const secondClear = { at: 1000, board: "005555", marks: [2, 3] };
+const timeline = comparisonTimeline([firstClear, secondClear], [
+  { ...firstClear, at: 800 },
+  { ...secondClear, at: 2000, marks: [4, 5] }
+]);
+assert.deepEqual(timeline.map(frame => frame.at), [0, 800, 1000, 2000, 90000]);
+assert.deepEqual(timeline.map(frame => [frame.mine.score, frame.champion.score]),
+  [[0, 0], [0, 2], [4, 2], [4, 4], [4, 4]]);
+assert.deepEqual(timeline[2].mine, { board: "555555", marks: [0, 1, 2, 3], score: 4, after: "000055" });
+assert.equal(timeline.at(-1).mine.board, "000055");
+assert.equal(timeline.at(-1).champion.after, "005500");
+for (const at of [-1, NaN, 90001, 999]) {
+  assert.throws(() => comparisonTimeline([firstClear, { ...secondClear, at }], [firstClear]), /Invalid replay time/);
+}

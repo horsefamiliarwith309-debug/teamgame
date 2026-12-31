@@ -255,6 +255,7 @@ a { color: inherit; }
 .daily-countdown { margin: 8px 0 0; color: #27587b; font-size: 13px; }
 .daily-countdown strong { border-radius: 7px; background: #fff7d8; padding: 3px 8px; font-variant-numeric: tabular-nums; }
 #daily-next { margin-top: 9px; }
+#daily-center { display: block; margin: 5px auto 0; }
 .daily-body { padding: 0 13px 16px; }
 .daily-round-picker { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; padding: 7px 9px; border: 1px solid #a5cde5; border-radius: 10px; background: #f2faff; }
 .daily-round-picker label { white-space: nowrap; }
@@ -308,7 +309,6 @@ a { color: inherit; }
 #practice-save-status { margin: 8px 0 0; }
 .summary-label { color: #426480; font-size: 11px; }
 .summary-value { margin: 2px 0 0; color: #244d70; font-size: clamp(13px, 4vw, 16px); font-weight: 850; font-variant-numeric: tabular-nums; }
-.summary-actions { display: flex; gap: 6px; align-items: center; margin-top: 12px; }
 .podium, .rank-list { margin: 0; padding: 0; list-style: none; }
 .podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 6px; padding-top: 3px; perspective: 500px; }
 .podium-place {
@@ -458,12 +458,24 @@ a { color: inherit; }
 #records-content { padding: 12px 14px 18px; }
 #records-content select { width: 100%; font: 600 14px system-ui; padding: 10px; background: white; color: #21577a; border: 1px solid #a3cce5; border-radius: 10px; }
 #records-content h3 { font-size: 15px; margin: 18px 0 9px; }
-#records-content .player-name { margin: 0; overflow-wrap: anywhere; }
+#center-tools { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 10px 14px 0; }
+#center-tools .player-name { flex: 1; margin: 0; overflow-wrap: anywhere; font-size: 16px; }
+#center-tools .text-button { min-height: 36px; font-size: 13px; padding: 4px 8px; border: 1px solid #abcfe5; border-radius: 9px; }
+#center-tools span:empty { display: none; }
+#center-tools:not([hidden]) + #records-content .personal-tabs { margin-top: 0; }
+.pinned-rank {
+  position: sticky; top: 57px; z-index: 2; margin: 6px 0; padding: 9px 8px; text-align: center;
+  background: #fff0c7; color: #74400b; font-size: 14px; font-weight: 750;
+  border-radius: 10px; border: 1px solid #eac56a; font-variant-numeric: tabular-nums;
+}
+.daily-card .pinned-rank { top: calc(48px + max(8px, env(safe-area-inset-top))); }
 .record-note, #share-note { margin: 8px 0 12px; font-size: 13px; color: #48697f; line-height: 1.5; }
 .record-stats { text-align: center; margin-top: 12px; }
 .record-stats > div { padding: 9px 3px; }
 .record-stats dd { font-size: 19px; }
 .record-line { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid #c9e2f1; font-size: 13px; }
+button.record-line { width: 100%; min-height: 44px; background: transparent; color: inherit; text-align: left; border-width: 1px 0 0; }
+button.record-line::after { content: "›"; font-size: 18px; color: #42647f; }
 .record-line span { margin-right: auto; }
 .record-line strong { color: #895214; }
 .record-line small, .weekly-row small { color: #42647f; }
@@ -502,7 +514,6 @@ a { color: inherit; }
   .daily-summary { padding: 10px 8px 6px; }
   .daily-summary .summary-score strong { font-size: 37px; }
   .daily-summary .rank-goal { font-size: 13px; margin: 5px 0; }
-  .daily-summary .summary-actions { margin-top: 8px; }
 }
 
 
@@ -524,16 +535,10 @@ a { color: inherit; }
 #daily-privacy small { margin-left: auto; color: #466780; font-weight: 500; }
 #privacy-note { margin: 0 0 10px; font-size: 13px; color: #245675; line-height: 1.5; text-align: left; }
 #daily-goal { margin: 0 0 10px; font-size: 14px; font-weight: bold; text-align: center; color: #135f88; }
-#replay-start { margin-top: 10px; }
-.daily-summary:has(#replay-start:not([hidden])) .summary-actions { margin-top: 5px; justify-content: space-around; }
-.daily-summary:has(#replay-start:not([hidden])) #result-rank {
-  width: auto;
-  background: none;
-  border: 0;
-  color: #285d84;
-  font-size: 14px;
-  box-shadow: none;
-}
+.summary-place { align-self: center; color: #70410a; font-size: 16px; margin-left: 9px; border-radius: 20px; padding: 5px 10px; background: #ffe39b; }
+.replay-actions { flex-wrap: wrap; margin: 10px 0 6px; }
+.replay-actions .daily-action { flex: 1; padding-inline: 4px; font-size: 14px; white-space: nowrap; }
+.replay-actions:has(#compare-review:not([hidden])) #replay-start { flex-basis: 100%; }
 .timer-track.warning b { background: repeating-linear-gradient(115deg, #ffa23f 0 7px, #df7118 7px 12px); }
 .timer-track.urgent b { background: #ed4036; }
 #sprint {
@@ -556,7 +561,6 @@ a { color: inherit; }
   .lobby { padding-block-start: 30dvh; }
   #lobby-week { margin-inline: 9px; padding-block: 7px; font-size: 12px; }
   .lobby-info { top: calc(100% + 10px); }
-  .daily-summary .summary-actions button { min-height: 34px; padding: 4px; }
   .daily-summary .summary-stats > div { padding: 3px 1px; }
   .daily-round-picker { margin-bottom: 6px; padding-block: 3px; }
 }
@@ -659,12 +663,13 @@ a { color: inherit; }
 .lobby .lobby-actions { gap: 10px; margin-bottom: 0; padding-inline: max(16px, env(safe-area-inset-left)); }
 .lobby .lobby-info { position: static; }
 .lobby-links button { min-width: 0; font-size: 13px; }
-.lobby-links #titles-open { flex: .72; position: relative; }
-#titles-open.unread::after {
+#personal-open, .personal-tabs button { position: relative; }
+#personal-open.unread::after, .personal-tabs .unread::after {
   position: absolute; right: 4px; top: 8px;
   content: ""; width: 8px; height: 8px; border-radius: 50%;
   background: #ef4936; box-shadow: 0 0 0 2px white;
 }
+.personal-tabs .unread::after { right: 2px; top: 2px; }
 #learn {
   padding: 8px 16px; justify-self: center;
   color: #164c73; border-radius: 22px; font-size: 13px; font-weight: 800;
@@ -716,7 +721,7 @@ a { color: inherit; }
 .arcade-mode small, .arcade-mode b { display: block; margin-top: 4px; font-size: 13px; line-height: 1.5; }
 .arcade-mode b { color: #895019; }
 .arcade-mode:active, .arcade-links button:active { transform: translateY(2px); }
-#my-review { flex: 0 0 35%; margin-top: 10px; background: #e4f4ff; color: #194f77; border-color: #92badb; box-shadow: 0 3px 0 #92badb; }
+#my-review, .replay-actions:has(#compare-review:not([hidden])) #replay-start { background: #e4f4ff; color: #194f77; border-color: #92badb; box-shadow: 0 3px 0 #92badb; }
 #champion-review { display: block; margin: 2px auto 6px; }
 .profile-link { max-width: 100%; min-width: 0; padding: 0; text-align: inherit; color: inherit; background: none; border: none; }
 .profile-link strong { display: block; }
@@ -780,8 +785,13 @@ a { color: inherit; }
 }
 #last-round button { border: 0; background: transparent; min-height: 36px; color: #74420e; font-size: 13px; font-weight: 800; padding: 0 10px; }
 #last-round button:last-child { min-width: 36px; font-size: 19px; }
-#daily-target { display: grid; gap: 7px; text-align: center; color: #225470; font-size: 14px; margin-bottom: 10px; }
-#daily-target select { min-width: 0; }
+#daily-target { color: #225470; font-size: 14px; margin-bottom: 5px; border-bottom: 1px solid #d2e6f1; }
+#daily-target select { min-width: 0; margin: 6px 0 10px; }
+#daily-target summary, #daily-details summary { padding: 10px 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+#daily-details { color: #436578; border-top: 1px solid #e2dbc3; }
+#daily-details .summary-stats { grid-template-columns: repeat(2, 1fr); }
+#daily-details .rank-goal { margin: 7px 0; font-size: 13px; }
+#daily-details .summary-progress { margin-top: 0; }
 .timer-row:has(#mode-info:not([hidden])) .timer-track { margin-left: 7px; }
 .timer-row:has(#timer:not([hidden])) #mode-info { flex: 0 0 122px; font-size: 12px; font-variant-numeric: tabular-nums; }
 #undo {
@@ -841,7 +851,6 @@ a { color: inherit; }
 .special-review { width: 100%; margin-top: 6px; background: #fff2c1; color: #784709; border-radius: 9px; }
 
 #special-summary:not(:empty) { display: block; margin-top: 3px; font-size: 11px; font-weight: 650; }
-.lobby-links [data-record="season"] { flex: .65; }
 .special-meter { width: 100%; height: 8px; margin-top: 4px; accent-color: #168267; }
 .personal-tabs:has(button:nth-child(4)) { grid-template-columns: 1fr 1fr .73fr 1fr; }
 .period-tabs { grid-template-columns: 1fr 1fr; margin-bottom: 10px; }
@@ -860,4 +869,34 @@ a { color: inherit; }
   .special-optimum { gap: 4px; padding-inline: 6px; }
   .special-optimum strong { font-size: 16px; }
   .record-stats dd { font-size: 15px; }
+}
+
+.weekly-grade summary { display: flex; gap: 10px; align-items: center; min-height: 42px; font-size: 12px; color: #416782; }
+.weekly-grade strong { font-size: 14px; color: #734718; }
+.weekly-grade .special-meter { flex: 1; min-width: 0; margin: 0; }
+.weekly-grade summary span::after { content: " ⌄"; }
+.weekly-grade[open] summary span::after { content: " ⌃"; }
+#extra-dialog:has(.comparison) { width: min(calc(100% - 12px), 520px); }
+#extra-body:has(.comparison) { padding: 8px 10px 4px; }
+.comparison { font-variant-numeric: tabular-nums; }
+.comparison-time, .comparison-head { display: flex; align-items: center; justify-content: space-between; }
+.comparison-time { font-weight: 700; color: #345c74; font-size: 14px; padding: 0 4px; }
+.comparison-time strong { background: #ffedba; color: #794708; border-radius: 14px; padding: 4px 10px; }
+.comparison-boards {
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px;
+  max-width: max(265px, calc((90dvh - 285px)*1.25)); margin: 4px auto;
+}
+.comparison-head { padding: 2px 4px 5px; font-size: 14px; font-weight: 700; }
+.comparison-head strong { color: #8e510b; }
+.comparison .film-grid { width: 100%; padding: 3px; gap: 1px; border-radius: 7px; font-size: clamp(10px, min(3.3vw, 1.9dvh), 17px); touch-action: pan-y; }
+.comparison .film-grid span { border-radius: 2px; }
+.comparison .film-controls { grid-template-columns: 1fr 1.3fr 1fr auto; gap: 3px; align-items: center; }
+.comparison .film-controls button { font-size: 14px; padding-inline: 4px; min-height: 38px; }
+.comparison-markers { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin-top: 10px; }
+.comparison-markers button { display: grid; gap: 1px; font-size: 12px; background: #e4f3fc; border: 1px solid #b4d9ee; color: #345c74; border-radius: 9px; padding: 5px 0; }
+.comparison-markers strong { font-size: 15px; color: #153c59; }
+.comparison .record-note { text-align: center; margin: 6px auto; font-size: 12px; }
+@media (max-width: 355px) {
+  .comparison .film-controls button { font-size: 13px; }
+  .daily-summary .result-links button { padding-inline: 3px; font-size: 13px; }
 }

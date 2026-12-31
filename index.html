@@ -60,10 +60,9 @@
           <div class="lobby-info">
             <div id="lobby-week" hidden><strong></strong><span></span></div>
             <nav class="lobby-links" aria-label="战绩与排行">
-              <button class="text-button" data-record="personal" type="button">我的战绩</button>
-              <button class="text-button" id="titles-open" type="button">称号</button>
+              <button class="text-button" id="personal-open" data-record="personal" type="button">个人中心</button>
               <button class="text-button" data-record="weekly" type="button">本周累计</button>
-              <button class="text-button" data-record="season" type="button">月赛</button>
+              <button class="text-button" data-record="season" type="button">月度赛季</button>
               <button class="text-button" id="practice-records-entry" type="button">练习排行</button>
             </nav>
           </div>
@@ -144,17 +143,22 @@
             <div id="daily-summary-content"></div>
             <div class="replay-actions">
               <button class="daily-action" id="my-review" type="button" hidden>个人复盘</button>
+              <button class="daily-action" id="compare-review" type="button" hidden>对比冠军</button>
               <button class="daily-action" id="replay-start" type="button" hidden>再挑战本图 · 不计榜</button>
             </div>
-            <div class="summary-actions">
-              <button class="daily-action" id="result-rank" type="button">查看本轮排行</button>
-              <button class="text-button" id="result-practice" type="button">去自由练习</button>
-            </div>
             <div class="result-links">
+              <button class="text-button" id="result-rank" type="button">查看排行</button>
               <button class="text-button" id="daily-share" type="button">分享战报</button>
-              <button class="text-button" data-record="personal" type="button">我的战绩</button>
-              <button class="text-button" data-record="weekly" type="button">本周累计</button>
+              <button class="text-button" data-record="personal" type="button">个人中心</button>
             </div>
+            <details id="daily-details">
+              <summary>对局详情</summary>
+              <div id="daily-detail-body"></div>
+              <div class="result-links">
+                <button class="text-button" id="result-practice" type="button">去自由练习</button>
+                <button class="text-button" data-record="weekly" type="button">本周累计</button>
+              </div>
+            </details>
             <button class="daily-action" id="daily-next" type="button" hidden>进入新一场</button>
           </section>
           <div class="daily-account" id="daily-account" hidden>
@@ -181,7 +185,7 @@
                   <button class="text-button" id="account-toggle" type="button">注册账号</button>
                 </div>
               </form>
-              <div id="daily-target" hidden></div>
+              <details id="daily-target" hidden></details>
               <p id="daily-goal" hidden></p>
               <div id="daily-privacy" hidden>
                 <label>
@@ -194,7 +198,7 @@
               <button id="daily-start" class="daily-action" type="button" hidden>开始本轮挑战</button>
               <button id="daily-resume" class="daily-action" type="button" hidden>继续本局</button>
               <button class="text-button" id="manage-players" type="button" hidden>玩家管理</button>
-              <button class="text-button" id="account-logout" type="button" hidden>退出账号</button>
+              <button class="text-button" data-record="personal" id="daily-center" type="button" hidden>个人中心</button>
           </div>
           <div class="rank-switcher" role="group" aria-label="排行榜类别">
             <button data-board="today" type="button" aria-pressed="true">本轮排行</button>
@@ -207,6 +211,7 @@
               <h3 id="rank-title" tabindex="-1">本轮排行</h3>
               <span id="rank-meta"></span>
             </div>
+            <div class="pinned-rank" id="my-daily-rank" hidden></div>
             <button class="text-button" id="champion-review" type="button" hidden>▶ 查看冠军录像</button>
             <ol class="podium" id="podium" aria-label="前三名" hidden></ol>
             <ol class="rank-list" id="daily-ranks" aria-label="排行榜" hidden></ol>
@@ -276,6 +281,11 @@
         <strong id="records-title"></strong>
         <form method="dialog"><button>关闭</button></form>
       </header>
+      <div id="center-tools" hidden>
+        <button id="center-login" class="text-button" type="button">登录 / 注册</button>
+        <button id="account-logout" class="text-button" type="button">退出账号</button>
+        <span role="status"></span>
+      </div>
       <div id="records-content" aria-live="polite"></div>
     </dialog>
     <dialog class="report-dialog" id="share-dialog" aria-labelledby="share-title">

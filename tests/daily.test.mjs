@@ -780,7 +780,15 @@ test('personal playback requires ownership and a finish, champion film waits for
   assert.equal(card.best, mine.score);
   assert.equal(card.versus.losses, 1);
   assert.ok(!('id' in card || 'board' in card));
-  env.sqlite.exec("UPDATE daily_attempts SET excluded=1 WHERE nickname='录像甲'");
+  // A partially recorded round still counts for rankings, but cannot be replayed.
+  env.sqlite.exec("UPDATE daily_attempts SET replay=json_remove(replay, '$[1]') WHERE nickname='录像甲'");
+  const partial = await (await api('?round=' + roundId, alice)).json();
+  assert.equal(partial.canWatch, false);
+  assert.equal(partial.canReview, false);
+  assert.equal(partial.myRank.rank, 1);
+  assert.equal((await api(publicFilm, null)).status, 404);
+  assert.equal((await api(film, alice)).status, 404);
+  env.sqlite.prepare("UPDATE daily_attempts SET replay=?, excluded=1 WHERE nickname='录像甲'").run(JSON.stringify(mine.moves));
   env.DB.rankCache.invalidate(); // Direct fixture write bypasses adminApi.
   assert.equal((await api(publicFilm, null)).status, 404);
   assert.equal((await api('/profile?name=录像甲', bob)).status, 404);

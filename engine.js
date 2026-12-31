@@ -311,6 +311,37 @@ function findCertifiedMove(board, solution) {
     }
     return null;
 }
+// Daily replays use elapsed server time. A weak-network batch can
+// contain several clears confirmed at the same millisecond.
+function comparisonTimeline(mine, champion) {
+    const times = new Set([0, ROUND_SECONDS * 1000]);
+    function track(frames) {
+        let index = 0, score = 0, after = frames[0].board;
+        for (const [i, frame] of frames.entries()) {
+            if (!Number.isFinite(frame.at) || frame.at < 0 || frame.at > ROUND_SECONDS * 1000 ||
+                (i && frame.at < frames[i - 1].at)) throw new Error("Invalid replay time");
+            times.add(frame.at);
+        }
+        return at => {
+            const board = after;
+            const marks = [];
+            while (index < frames.length && frames[index].at === at) {
+                marks.push(...frames[index].marks);
+                index++;
+            }
+            if (marks.length) {
+                const cells = board.split("");
+                for (const id of marks) cells[id] = "0";
+                after = cells.join("");
+                score += marks.length;
+            }
+            return { board, marks, score, after };
+        };
+    }
+    const left = track(mine), right = track(champion);
+    return [...times].sort((a, b) => a - b).map(at => ({ at, mine: left(at), champion: right(at) }));
+}
+
 function formatTime(milliseconds) {
     const safe = Math.max(0, milliseconds);
     const minutes = Math.floor(safe / 60000);
@@ -338,6 +369,7 @@ globalThis.FruitBoxEngine = {
     findAvailableMove,
     hasAvailableMove,
     findCertifiedMove,
+    comparisonTimeline,
     formatTime
 };
 })();

@@ -64,6 +64,10 @@ document.querySelector("#special-open").onclick = openSpecial;
 function percentOfOptimum(points, optimum) {
   return (points * 100 / optimum).toFixed(1).replace(/\.0$/, "") + "%";
 }
+function weeklyGrade(points, optimum) {
+  const ratio = points / optimum;
+  return ratio >= .95 ? "S" : ratio >= .85 ? "A" : ratio >= .70 ? "B" : "C";
+}
 function startSpecial(data) {
   extraDialog.close();
   weeklyGame = data;
@@ -125,7 +129,12 @@ async function openSpecial(week) {
       meter.setAttribute("aria-label", "个人最佳达成率");
       meter.max = data.optimum;
       meter.value = data.myRank.score;
-      extraBody.append(meter);
+      const grade = weeklyGrade(data.myRank.score, data.optimum);
+      const line = rankText("details", "weekly-grade", "");
+      const summary = rankText("summary", "", "");
+      summary.append(rankText("strong", "", grade + " 级"), meter, rankText("span", "", "等级规则"));
+      line.append(summary, caption("个人最佳达成率达到 95% 为 S，85% 为 A，70% 为 B，其余为 C。等级不影响排行。"));
+      extraBody.append(line);
     }
     if (past) {
       extraBody.append(start);
@@ -145,8 +154,8 @@ async function openSpecial(week) {
     } else if (data.myRank && !past) {
       extraBody.append(caption("旧成绩没有录像，追平或超过最佳即可保存解法。"));
     }
-    if (data.myRank) extraBody.append(caption("我的最佳 " + data.myRank.score + " 分 · 第 " + data.myRank.rank + " 名"));
     extraBody.append(rankText("h3", "", "每周挑战排行 · " + data.total + " 人"));
+    if (data.myRank) extraBody.append(rankText("div", "pinned-rank", rankLabel(data.myRank)));
     const list = rankText("ol", "rank-list", "");
     for (const row of data.leaderboard) list.append(rankEntry(row, false, true));
     extraBody.append(data.total ? list : caption(past ? "本期没有上榜成绩。" : "本周还没有成绩，来拿下第一名吧。"));
@@ -213,6 +222,7 @@ function finishExtra() {
     results.append(caption("从 " + trainingStart.points + " 分开始练习，不计入任何排行。"));
   } else if (mode === "special") {
     if (weeklyGame.past) overlayTitle.textContent = "往期试玩 · 不计榜";
+    if (weeklyGame.optimum) summary.highlight = "本局 " + weeklyGrade(score, weeklyGame.optimum) + " 级" + (summary.highlight ? " · " + summary.highlight : "");
     summary.metric = ["剩余步数", (weeklyGame.limit - practiceClears) + " 步"];
     finishWeekly();
   }
@@ -245,7 +255,7 @@ function celebrateBest(container) {
   });
 }
 
-const titleEntry = document.querySelector("#titles-open");
+const titleEntry = document.querySelector("#personal-open");
 let noticeAccount;
 function markTitlesRead(username, items) {
   writeLocal("seen-titles:" + username, JSON.stringify(items.filter(item => item.earned).map(item => item.name)));
@@ -444,6 +454,7 @@ function filmFrames(film, errors = []) {
     const f = frameFor(board, inspected, points, at);
     frames.push(...errors.filter(e => e.board === f.board), f);
     const step = clearSelection(board, rect, inspected);
+    if (!step.cleared) throw new Error();
     points += step.cleared;
     board = step.board;
   }
@@ -464,6 +475,129 @@ async function reviewSpecial(week) {
       caption(error.status ? error.message : "暂时无法加载最优解。"),
       action("返回本期排行", () => openSpecial(week), "text-button"));
   }
+}
+
+async function compareDaily() {
+  const data = dailyData;
+  if (!data?.canWatch || !data.canReview || data.myRank?.rank === 1) return;
+  const id = panel("冠军对比复盘");
+  extraBody.append(caption("正在读取两份录像…"));
+  const url = "/api/daily/playback?round=" + encodeURIComponent(data.roundId);
+  try {
+    const [mine, champion] = await Promise.all([apiRequest(url), apiRequest(url + "&view=champion")]);
+    if (id !== extraRequest || !extraDialog.open) return;
+    if (mine.board !== champion.board || !mine.moves.length || !champion.moves.length) throw new Error();
+    const timeline = FruitBoxEngine.comparisonTimeline(filmFrames(mine), filmFrames(champion));
+    showComparison(timeline);
+  } catch (error) {
+    if (id === extraRequest) extraBody.replaceChildren(
+      caption(error.status ? error.message : "对比录像暂时不可用，请稍后重试。"),
+      action("重新加载", compareDaily));
+  }
+}
+document.querySelector("#compare-review").onclick = compareDaily;
+
+function showComparison(timeline) {
+  const layout = rankText("div", "comparison", "");
+  const boards = rankText("div", "comparison-boards", "");
+  function side(label) {
+    const section = document.createElement("section");
+    const heading = rankText("div", "comparison-head", "");
+    const points = document.createElement("strong");
+    heading.append(label, points);
+    const grid = rankText("div", "film-grid", "");
+    grid.setAttribute("aria-hidden", "true");
+    const tiles = Array.from({ length: TOTAL_APPLES }, () => document.createElement("span"));
+    grid.append(...tiles);
+    section.append(heading, grid);
+    boards.append(section);
+    let last, digits;
+    return (state, highlight) => {
+      const next = highlight ? state.board : state.after;
+      if (last === state && digits === next) return;
+      points.textContent = state.score + " 分";
+      if (last) for (const i of last.marks) tiles[i].className = "";
+      for (let i = 0; i < tiles.length; i++) {
+        if (digits?.[i] !== next[i]) tiles[i].textContent = next[i] === "0" ? "" : next[i];
+      }
+      if (highlight) for (const i of state.marks) tiles[i].className = "film-hit";
+      last = state;
+      digits = next;
+    };
+  }
+  const drawMine = side("我"), drawChampion = side("冠军");
+  const header = rankText("div", "comparison-time", "");
+  const clock = document.createElement("span");
+  const gap = document.createElement("strong");
+  header.append(clock, gap);
+  const duration = timeline.at(-1).at;
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = 0;
+  slider.max = duration;
+  slider.setAttribute("aria-label", "选择对比时间");
+  const controls = rankText("div", "film-controls", "");
+  const speed = document.createElement("select");
+  speed.setAttribute("aria-label", "播放倍速");
+  for (const n of [.5, 1, 2, 4]) speed.add(new Option(n + "×", String(n)));
+  speed.value = "2";
+  let time = 0, lastTick, index = 0;
+  const prev = action("上一手", () => seek(timeline[time > timeline[index].at ? index : index - 1].at), "text-button");
+  const next = action("下一手", () => seek(timeline[index + 1].at), "text-button");
+  const play = action("播放", () => {
+    if (filmTimer) return stop();
+    if (time >= duration) draw(0);
+    lastTick = performance.now();
+    play.textContent = "暂停";
+    tick();
+  });
+  controls.append(prev, play, next, speed);
+  const markers = rankText("div", "comparison-markers", "");
+  for (const seconds of [30, 60, 90]) {
+    const at = seconds * 1000;
+    const frame = timeline.findLast(item => item.at <= at);
+    const button = action("", () => seek(at), "");
+    button.append(rankText("span", "", seconds === 90 ? "终局" : seconds + " 秒"),
+      rankText("strong", "", frame.mine.score + " : " + frame.champion.score));
+    markers.append(button);
+  }
+  function stop() {
+    clearTimeout(filmTimer);
+    filmTimer = null;
+    play.textContent = time >= duration ? "重播" : "播放";
+  }
+  function seek(at) {
+    draw(at);
+    stop();
+  }
+  function tick() {
+    const now = performance.now();
+    draw(Math.min(duration, time + (now - lastTick) * Number(speed.value)));
+    lastTick = now;
+    if (time >= duration) return stop();
+    filmTimer = setTimeout(tick, 40);
+  }
+  function draw(at) {
+    time = at;
+    while (index && timeline[index].at > time) index--;
+    while (index + 1 < timeline.length && timeline[index + 1].at <= time) index++;
+    const frame = timeline[index];
+    const highlight = time - frame.at < 450 && time < duration;
+    drawMine(frame.mine, highlight);
+    drawChampion(frame.champion, highlight);
+    const diff = frame.mine.score - frame.champion.score;
+    gap.textContent = diff === 0 ? "平分" : (diff > 0 ? "领先 " : "落后 ") + Math.abs(diff) + " 分";
+    clock.textContent = (time / 1000).toFixed(1) + " / 90 秒";
+    slider.value = Math.round(time);
+    slider.setAttribute("aria-valuetext", clock.textContent + "，" + gap.textContent);
+    prev.disabled = !time;
+    next.disabled = time >= duration;
+  }
+  slider.oninput = () => seek(Number(slider.value));
+  layout.append(header, boards, slider, controls, markers,
+    caption("按服务器确认时间同步，点击比分跳转。"));
+  extraBody.replaceChildren(layout);
+  draw(0);
 }
 
 async function reviewDaily(champion) {

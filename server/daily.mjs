@@ -238,7 +238,7 @@ async function getDaily(db, window, account, now, requested, lobby = false, para
     WHERE user_id=? AND excluded=0 AND day<? AND (finished_at IS NOT NULL OR expires_at<=?)
   `).bind(account.id, roundId, now).first() : null;
   const champion = roundId !== window.roundId && ranks.results[0]?.score ? await db.prepare(`
-    SELECT 1 FROM daily_attempts WHERE day=? AND user_id=? AND revision>0 AND replay<>'[]'
+    SELECT 1 FROM daily_attempts WHERE day=? AND user_id=? AND revision>0 AND json_array_length(replay)=revision
       AND NOT EXISTS (SELECT 1 FROM daily_attempts WHERE day=? AND finished_at IS NULL AND expires_at>?)
   `).bind(roundId, ranks.results[0].user_id, roundId, now).first() : null;
   return json({
